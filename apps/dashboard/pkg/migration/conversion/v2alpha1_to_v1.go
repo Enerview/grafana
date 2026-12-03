@@ -442,16 +442,12 @@ func processRowItem(elements map[string]dashv2alpha1.DashboardElement, row *dash
 			rowPanel["repeat"] = row.Spec.Repeat.Value
 		}
 
-		// Set row gridPos - always set for collapsed rows, otherwise only if has content
-		hasContent := (row.Spec.Layout.GridLayoutKind != nil && len(row.Spec.Layout.GridLayoutKind.Spec.Items) > 0) ||
-			row.Spec.Layout.AutoGridLayoutKind != nil
-		if hasContent || isCollapsed {
-			rowPanel["gridPos"] = map[string]interface{}{
-				"x": 0,
-				"y": currentY,
-				"w": 24,
-				"h": 1,
-			}
+		// Always set row gridPos, also for expanded rows without panels, so the row keeps its position in V1
+		rowPanel["gridPos"] = map[string]interface{}{
+			"x": 0,
+			"y": currentY,
+			"w": 24,
+			"h": 1,
 		}
 
 		// Add collapsed panels if row is collapsed (panels use absolute Y positions)
@@ -724,7 +720,8 @@ func extractExpandedPanels(elements map[string]dashv2alpha1.DashboardElement, la
 	maxY := startY
 
 	if layout.GridLayoutKind != nil {
-		var localMaxY int64 = 0
+		// Start from currentY, not 0: a row without panels must not move the next rows back to the top
+		localMaxY := currentY
 		for _, item := range layout.GridLayoutKind.Spec.Items {
 			element, ok := elements[item.Spec.Element.Name]
 			if !ok {

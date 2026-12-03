@@ -655,6 +655,84 @@ func TestExpandedRowYPositionNoOverlap(t *testing.T) {
 		require.True(t, ok, "Panel A should have gridPos")
 		assert.Equal(t, int64(2), getIntValue(panelAGridPos["y"]), "Panel should be at y=2, below its row at y=1")
 	})
+
+	t.Run("empty expanded GridLayout row keeps its gridPos and does not reset Y of the rows below", func(t *testing.T) {
+		elements := map[string]dashv2alpha1.DashboardElement{
+			"panel-1": makeElement("Panel A", 1),
+			"panel-2": makeElement("Panel B", 2),
+		}
+
+		gridRow := func(title string, items []dashv2alpha1.DashboardGridLayoutItemKind) dashv2alpha1.DashboardRowsLayoutRowKind {
+			return dashv2alpha1.DashboardRowsLayoutRowKind{
+				Kind: "RowsLayoutRow",
+				Spec: dashv2alpha1.DashboardRowsLayoutRowSpec{
+					Title: new(title),
+					Layout: dashv2alpha1.DashboardGridLayoutKindOrAutoGridLayoutKindOrTabsLayoutKindOrRowsLayoutKind{
+						GridLayoutKind: &dashv2alpha1.DashboardGridLayoutKind{
+							Kind: "GridLayout",
+							Spec: dashv2alpha1.DashboardGridLayoutSpec{Items: items},
+						},
+					},
+				},
+			}
+		}
+
+		gridItem := func(name string) dashv2alpha1.DashboardGridLayoutItemKind {
+			return dashv2alpha1.DashboardGridLayoutItemKind{
+				Kind: "GridLayoutItem",
+				Spec: dashv2alpha1.DashboardGridLayoutItemSpec{
+					X: 0, Y: 0, Width: 24, Height: 8,
+					Element: dashv2alpha1.DashboardElementReference{Kind: "ElementReference", Name: name},
+				},
+			}
+		}
+
+		v2alpha1 := dashv2alpha1.Dashboard{
+			Spec: dashv2alpha1.DashboardSpec{
+				Title:    "Test Dashboard",
+				Elements: elements,
+				Layout: dashv2alpha1.DashboardGridLayoutKindOrRowsLayoutKindOrAutoGridLayoutKindOrTabsLayoutKind{
+					RowsLayoutKind: &dashv2alpha1.DashboardRowsLayoutKind{
+						Kind: "RowsLayout",
+						Spec: dashv2alpha1.DashboardRowsLayoutSpec{
+							Rows: []dashv2alpha1.DashboardRowsLayoutRowKind{
+								gridRow("Row A", []dashv2alpha1.DashboardGridLayoutItemKind{gridItem("panel-1")}),
+								gridRow("Empty Row", []dashv2alpha1.DashboardGridLayoutItemKind{}),
+								gridRow("Row B", []dashv2alpha1.DashboardGridLayoutItemKind{gridItem("panel-2")}),
+							},
+						},
+					},
+				},
+			},
+		}
+
+		var v1beta1 dashv1.Dashboard
+		err := scheme.Convert(&v2alpha1, &v1beta1, nil)
+		require.NoError(t, err)
+
+		panels, ok := v1beta1.Spec.Object["panels"].([]any)
+		require.True(t, ok, "Panels should exist")
+		require.Len(t, panels, 5, "Should have Row A, Panel A, Empty Row, Row B, Panel B")
+
+		wantY := []struct {
+			title string
+			y     int64
+		}{
+			{"Row A", 0},
+			{"Panel A", 1},
+			{"Empty Row", 9},
+			{"Row B", 10},
+			{"Panel B", 11},
+		}
+		for i, want := range wantY {
+			panel, ok := panels[i].(map[string]any)
+			require.True(t, ok, "%s should be a map", want.title)
+			assert.Equal(t, want.title, panel["title"])
+			gridPos, ok := panel["gridPos"].(map[string]any)
+			require.True(t, ok, "%s should have gridPos", want.title)
+			assert.Equal(t, want.y, getIntValue(gridPos["y"]), "%s y", want.title)
+		}
+	})
 }
 
 // getIntValue converts interface{} to int64, handling both int and int64 types
