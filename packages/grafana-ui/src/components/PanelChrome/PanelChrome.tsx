@@ -695,10 +695,13 @@ const getStyles = (theme: GrafanaTheme2) => {
     panelTransparent: css({
       label: 'panel-transparent-container',
       backgroundColor: 'transparent',
-      border: '1px solid transparent',
+      /**
+       * Remove border to allow rendering panels like dashboard controls without extra spacing
+       */
+      border: '0px solid transparent',
       boxSizing: 'border-box',
       '&:hover': {
-        border: `1px solid ${borderColor}`,
+        border: `0px solid ${borderColor}`,
       },
     }),
     loadingBarContainer: css({
@@ -737,7 +740,7 @@ const getStyles = (theme: GrafanaTheme2) => {
       alignItems: 'center',
       padding: theme.spacing(1, 1, 0, 1),
       gap: theme.spacing(1),
-      maxHeight: theme.spacing.gridSize * theme.components.panel.headerHeight,
+      height: 38,
     }),
     subHeader: css({
       label: 'panel-sub-header',

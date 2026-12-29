@@ -17,7 +17,6 @@ import { playlistSrv } from 'app/features/playlist/PlaylistSrv';
 import { ReadOnlyBadge } from 'app/features/provisioning/components/ReadOnlyBadge';
 import { useGetResourceRepositoryView } from 'app/features/provisioning/hooks/useGetResourceRepositoryView';
 import { getReadOnlyTooltipText } from 'app/features/provisioning/utils/tooltip';
-import { StarToolbarButton } from 'app/features/stars/StarToolbarButton';
 import { useSelector } from 'app/types/store';
 
 import { selectFolderRepository } from '../../provisioning/utils/selectors';
@@ -83,7 +82,6 @@ export function ToolbarActions({ dashboard }: Props) {
     editview,
     editPanel,
     editable,
-    title,
     meta: { isEmbedded, isSnapshot, canMakeEditable, canStar, canSave, folderUid },
   } = dashboard.useState();
   const { isPlaying } = playlistSrv.useState();
@@ -117,25 +115,6 @@ export function ToolbarActions({ dashboard }: Props) {
     // This adds the presence indicators in enterprise
     addDynamicActions(toolbarActions, dynamicDashNavActions.left, 'left-actions');
   }
-
-  toolbarActions.push({
-    group: 'icon-actions',
-    condition: uid && Boolean(canStar) && isShowingDashboard && !isEditing,
-    render: () => {
-      if (!uid) {
-        return null;
-      }
-      return (
-        <StarToolbarButton
-          key="star-dashboard-button"
-          group="dashboard.grafana.app"
-          kind="Dashboard"
-          title={title}
-          id={uid}
-        />
-      );
-    },
-  });
 
   toolbarActions.push({
     group: 'icon-actions',
@@ -337,7 +316,7 @@ export function ToolbarActions({ dashboard }: Props) {
     ),
   });
 
-  const showShareButton = uid && !isEditing && !isSnapshot && !isPlaying && !isEmbedded;
+  const showShareButton = uid && !isEditing && !meta.isSnapshot && !isPlaying && false;
 
   toolbarActions.push({
     group: 'main-buttons',

@@ -41,6 +41,7 @@ import {
   setMegaMenuOpenHook,
   logError,
   isFetchError,
+  setStarredItemsSrv,
 } from '@grafana/runtime';
 import {
   getAppPluginMetas,
@@ -140,6 +141,7 @@ import { runRequest } from './features/query/state/runRequest';
 import { initWindowRuntime } from './features/runtime/init';
 import { cleanupOldExpandedFolders } from './features/search/utils';
 import { starsSrv } from './features/stars/service';
+import { StarredItemsSrv } from './features/stars/starredItemsSrv';
 import { variableAdapters } from './features/variables/adapters';
 import { createAdHocVariableAdapter } from './features/variables/adhoc/adapter';
 import { createConstantVariableAdapter } from './features/variables/constant/adapter';
@@ -376,6 +378,7 @@ export class GrafanaApp {
       dataSourceSrv.init(config.datasources, config.defaultDatasource);
       setDataSourceSrv(dataSourceSrv);
       initWindowRuntime();
+      setStarredItemsSrv(new StarredItemsSrv());
 
       if (isSignedInOrAnonymous()) {
         try {

@@ -14,7 +14,8 @@ export interface Props {
   isActive?: boolean;
   onClick?: () => void;
   target?: HTMLAnchorElement['target'];
-  url: string;
+  /** Without url the item is rendered as a button calling onClick (e.g. a section without its own page) */
+  url?: string;
   onPin: (id?: string) => void;
   isPinned?: boolean;
   /** Whether to render the bookmark/pin control at all (default true) */
@@ -30,7 +31,14 @@ export interface Props {
   collapseEmptyControls?: boolean;
   /** Disable the pin/hide controls (e.g. while a save is in flight) so edits can't be made and lost. */
   disabled?: boolean;
+  /** Native tooltip of the item (e.g. the label in the minimized docked menu) */
+  title?: string;
 }
+
+/**
+ * Enerview: the legacy bookmark control is not offered. Pins of the customisable menu are kept.
+ */
+const isBookmarksAllowed = false;
 
 export function MegaMenuItemText({
   children,
@@ -49,12 +57,13 @@ export function MegaMenuItemText({
   onToggleHidden,
   collapseEmptyControls,
   disabled,
+  title,
 }: Props) {
   const theme = useTheme2();
 
   const visualRefreshEnabled = useFlagGrafanaVisualDesignRefresh();
   const styles = getStyles(theme, isActive, visualRefreshEnabled);
-  const LinkComponent = !target && url.startsWith('/') ? Link : 'a';
+  const LinkComponent = !target && url?.startsWith('/') ? Link : 'a';
 
   // Flag on: pin/unpin wording. Flag off: the legacy "Bookmark" wording.
   let pinTooltip = t('navigation.item.bookmark.tooltip', 'Bookmark {{itemName}}', {
@@ -76,7 +85,11 @@ export function MegaMenuItemText({
   // Pinning is a customisation action, so with customisation on the pin control only appears while
   // editing. The legacy (flag-off) bookmark control keeps its always-on-hover behaviour.
   const showPinControl =
-    showPin && contextSrv.isSignedIn && Boolean(url) && url !== '/bookmarks' && (!canCustomise || Boolean(editMode));
+    showPin &&
+    contextSrv.isSignedIn &&
+    Boolean(url) &&
+    url !== '/bookmarks' &&
+    (canCustomise ? Boolean(editMode) : isBookmarksAllowed);
   const showHideControl = Boolean(editMode && isHideable);
 
   const linkContent = (
@@ -141,16 +154,29 @@ export function MegaMenuItemText({
         editMode && isHidden && styles.hiddenInEdit
       )}
     >
-      <LinkComponent
-        data-testid={selectors.components.NavMenu.item}
-        className={styles.container}
-        href={url}
-        target={target}
-        onClick={onClick}
-        {...(isActive && { 'aria-current': 'page' })}
-      >
-        {linkContent}
-      </LinkComponent>
+      {url ? (
+        <LinkComponent
+          data-testid={selectors.components.NavMenu.item}
+          className={styles.container}
+          href={url}
+          target={target}
+          onClick={onClick}
+          title={title}
+          {...(isActive && { 'aria-current': 'page' })}
+        >
+          {linkContent}
+        </LinkComponent>
+      ) : (
+        <button
+          type="button"
+          data-testid={selectors.components.NavMenu.item}
+          className={cx(styles.container, styles.button)}
+          onClick={onClick}
+          title={title}
+        >
+          {linkContent}
+        </button>
+      )}
       {canCustomise
         ? (showPinControl || showHideControl) && (
             // Fixed-width slots so the pin and hide controls line up in columns across every row (a
@@ -266,6 +292,13 @@ const getStyles = (theme: GrafanaTheme2, isActive: Props['isActive'], visualRefr
       },
 
       '&:focus-visible': getFocusStyles(theme),
+    }),
+    button: css({
+      background: 'none',
+      border: 'none',
+      padding: 0,
+      textAlign: 'left',
+      cursor: 'pointer',
     }),
     linkContent: css({
       alignItems: 'center',

@@ -1,6 +1,8 @@
 import { skipToken } from '@reduxjs/toolkit/query';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 
+import { type NavModelItem } from '@grafana/data';
+import { useObservable } from '@grafana/data/unstable';
 import { useListStarsQuery } from 'app/api/clients/collections/v1alpha1';
 import { subscribeToAppKinds } from 'app/core/kinds/coreKinds';
 import { type DashboardQueryResult, type SearchRow } from 'app/features/search/service/types';
@@ -9,6 +11,7 @@ import { useDispatch } from 'app/types/store';
 import { refetchStarred, useSearchStarredQuery } from './api';
 import { refetchStarredAppKinds, useSearchStarredAppKindsQuery } from './kindSearch';
 import { getStarredAppKinds, STARRED_INDEX_KINDS, type StarredKind } from './kinds';
+import { applyStarredItemsState, loadStarredItemsState, starredItemsState$ } from './starredItemsState';
 import { byTitle, canUseStars, findStarredNames, STAR_SET_SUBSCRIPTION, userStarsFieldSelector } from './utils';
 
 /**
@@ -142,4 +145,32 @@ export const useStarredSearch = ({ refetchOnMountOrArgChange }: { refetchOnMount
     error: indexed.error,
     refetch,
   };
+};
+
+/**
+ * Enerview: starred links and starred times from the user storage, loaded once per session.
+ * Undefined until loaded; a failed load is an empty state so the Starred section does not wait forever.
+ */
+export const useStarredItemsState = () => {
+  const state = useObservable(starredItemsState$, starredItemsState$.getValue());
+
+  useEffect(() => {
+    loadStarredItemsState().catch((error) => {
+      console.error('Failed to load starred items', error);
+      starredItemsState$.next({ links: [], starredAt: {} });
+    });
+  }, []);
+
+  return state;
+};
+
+/**
+ * Enerview: the nav tree with the starred links (e.g. app pages) added to the Starred section, which is ordered by
+ * the time items were starred. `loading` is set until the starred links are loaded.
+ */
+export const useStarredNavTree = (navTree: NavModelItem[]) => {
+  const state = useStarredItemsState();
+  const tree = useMemo(() => applyStarredItemsState(navTree, state), [navTree, state]);
+
+  return { navTree: tree, loading: !state };
 };

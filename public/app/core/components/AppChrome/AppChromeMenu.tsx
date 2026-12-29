@@ -2,7 +2,7 @@ import { css } from '@emotion/css';
 import { useDialog } from '@react-aria/dialog';
 import { FocusScope } from '@react-aria/focus';
 import { OverlayContainer, useOverlay } from '@react-aria/overlays';
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { type RefObject, useEffect, useEffectEvent, useRef } from 'react';
 import CSSTransition from 'react-transition-group/CSSTransition';
 
 import { type GrafanaTheme2 } from '@grafana/data';
@@ -17,7 +17,11 @@ import { MegaMenu, MENU_WIDTH } from './MegaMenu/MegaMenu';
 import { MEGA_MENU_OVERLAY_ID } from './MegaMenu/utils';
 import { getChromeHeaderLevelHeight } from './TopBar/useChromeHeaderHeight';
 
-interface Props {}
+interface Props {
+  resizerRef: RefObject<HTMLDivElement>;
+  handleMouseDown: () => void;
+  toggleSidebar: () => void;
+}
 
 /** The backdrop is presentational: it has no role or name. */
 export const MEGA_MENU_BACKDROP_TESTID = 'mega-menu-backdrop';
@@ -25,7 +29,7 @@ export const MEGA_MENU_BACKDROP_TESTID = 'mega-menu-backdrop';
 /** Marks content that React Aria's focus containment treats as inside every scope. */
 const TOP_LAYER_ATTRIBUTE = 'data-react-aria-top-layer';
 
-export function AppChromeMenu({}: Props) {
+export function AppChromeMenu({ handleMouseDown, resizerRef }: Props) {
   const theme = useTheme2();
   const visualRefreshEnabled = useFlagGrafanaVisualDesignRefresh();
   const peekAndDock = useFlagGrafanaMegaMenuPeekAndDock();
@@ -118,8 +122,12 @@ export function AppChromeMenu({}: Props) {
                 <MegaMenu
                   id={MEGA_MENU_OVERLAY_ID}
                   className={styles.menu}
-                  onClose={onClose}
                   ref={ref}
+                  resizerRef={resizerRef}
+                  handleMouseDown={handleMouseDown}
+                  sidebarWidth={300}
+                  toggleSidebar={() => onClose()}
+                  isMinimized={false}
                   {...overlayProps}
                   {...dialogProps}
                   onPointerEnter={chrome.holdMegaMenuPeek}

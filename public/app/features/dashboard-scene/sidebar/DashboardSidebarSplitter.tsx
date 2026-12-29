@@ -16,6 +16,7 @@ import {
 } from '@grafana/ui';
 import NativeScrollbar, { DivScrollElement } from 'app/core/components/NativeScrollbar';
 import { useGrafana } from 'app/core/context/GrafanaContext';
+import { contextSrv } from 'app/core/services/context_srv';
 import { isDashboardNewLayoutsEnabled } from 'app/features/dashboard/api/utils';
 import { getDashboardSrv } from 'app/features/dashboard/services/DashboardSrv';
 import { playlistSrv } from 'app/features/playlist/PlaylistSrv';
@@ -27,7 +28,6 @@ import { NavToolbarActions } from '../scene/NavToolbarActions';
 import { EditActionsLayoutProvider } from '../scene/edit-actions-popover/EditActionsLayoutContext';
 import { DraftDashboardBadge } from '../scene/new-toolbar/actions/DraftDashboardBadge';
 import { PublicDashboardBadge } from '../scene/new-toolbar/actions/PublicDashboardBadge';
-import { StarButton } from '../scene/new-toolbar/actions/StarButton';
 import { getPlanningGround } from '../scene/planningGround';
 import { dynamicDashNavActions } from '../utils/registerDynamicDashNavAction';
 
@@ -74,6 +74,8 @@ function DashboardSidebarSplitterNewLayouts({ dashboard, isEditing, isPlanning, 
   const { kioskMode } = chrome.useState();
   const { isPlaying } = playlistSrv.useState();
   const containerRef = useRef<HTMLDivElement>(null);
+  /** Enerview: viewers and guests (anything below Editor) get no sidebar, only a back button. */
+  const isRestrictedUser = !contextSrv.isEditor;
 
   /**
    * Adds star button and left side actions to app chrome breadcrumb area
@@ -133,7 +135,7 @@ function DashboardSidebarSplitterNewLayouts({ dashboard, isEditing, isPlanning, 
   };
 
   function renderBody() {
-    const renderWithoutSidebar = isPlaying || kioskMode === KioskMode.Full;
+    const renderWithoutSidebar = isPlaying || kioskMode === KioskMode.Full || isRestrictedUser;
 
     // Full-page views use document scrolling.
     if (renderWithoutSidebar) {
@@ -229,7 +231,6 @@ function useUpdateAppChromeActions(dashboard: DashboardScene) {
 
     const breadcrumbActions = (
       <>
-        {hasUid && canStar && <StarButton dashboard={dashboard} />}
         {hasUid && canStar && !isSnapshot && <PublicDashboardBadge dashboard={dashboard} />}
         {hasUid && <DraftDashboardBadge dashboard={dashboard} />}
         {renderDynamicNavActions()}
@@ -295,7 +296,13 @@ function getStyles(theme: GrafanaTheme2) {
       },
     }),
     bodyWrapperKiosk: css({
-      flex: 1,
+      /**
+       * Enerview: the document itself scrolls here, so let the wrapper (and the container around it) grow with
+       * the content. Otherwise the container ends at the viewport height and the sticky controls
+       * bar scrolls away with it.
+       */
+      flex: '1 0 auto',
+      minHeight: 'auto',
       padding: theme.spacing(0, 2, 2, 2),
     }),
     scrollContainer: css({

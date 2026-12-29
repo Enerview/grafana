@@ -17,7 +17,7 @@ import { useAppNotification } from 'app/core/copy/appNotification';
 import { useNavTree } from 'app/core/navtree/useNavTree';
 import { findNavByUrl } from 'app/core/navtree/utils';
 import { setBookmark } from 'app/core/reducers/navBarTree';
-import { useStarredSearch } from 'app/features/stars/hooks';
+import { useStarredNavTree, useStarredSearch } from 'app/features/stars/hooks';
 import { useDispatch } from 'app/types/store';
 
 import { contextSrv } from '../../../services/context_srv';
@@ -297,7 +297,8 @@ const useSectionOrdering = ({
  * and the derived nav structures, keeping `MegaMenu` a thin renderer.
  */
 export const useNavCustomization = () => {
-  const navTree = useNavTree();
+  /** Enerview: the Starred section also lists starred links (app pages) and is ordered by addition time */
+  const { navTree, loading: starredLinksLoading } = useStarredNavTree(useNavTree());
   const location = useLocation();
   const { chrome } = useGrafana();
   const state = chrome.useState();
@@ -321,9 +322,10 @@ export const useNavCustomization = () => {
   }, [variant]);
 
   // Searched again on each open so a rename or delete from another tab shows; the tree reads the same rows
-  const { loading: starredItemsLoading, error: starredItemsError } = useStarredSearch({
+  const { loading: starredSearchLoading, error: starredItemsError } = useStarredSearch({
     refetchOnMountOrArgChange: true,
   });
+  const starredItemsLoading = starredSearchLoading || starredLinksLoading;
 
   const [editMode, setEditMode] = useState(false);
   // Set while the Save (Done) preferences write is in flight, so the control can show a spinner.

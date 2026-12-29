@@ -63,10 +63,6 @@ export class AppChromeService {
   private currentRoute?: RouteDescriptor;
   private routeChangeHandled = true;
 
-  private megaMenuDocked = Boolean(
-    window.innerWidth >= config.theme2.breakpoints.values.xl &&
-    store.getBool(DOCKED_LOCAL_STORAGE_KEY, Boolean(window.innerWidth >= config.theme2.breakpoints.values.xl))
-  );
   private megaMenuPeekTimer?: ReturnType<typeof setTimeout>;
   private megaMenuPeekHeldOff = false;
   /** Set while a peek, or the menu a press in it kept open, shows a docked menu the user closed over the page. */
@@ -78,8 +74,9 @@ export class AppChromeService {
   readonly state = new BehaviorSubject<AppChromeState>({
     chromeless: true, // start out hidden to not flash it on pages without chrome
     sectionNav: placeholderSectionNav(),
-    megaMenuOpen: this.megaMenuDocked && store.getBool(DOCKED_MENU_OPEN_LOCAL_STORAGE_KEY, true),
-    megaMenuDocked: this.megaMenuDocked,
+    /** Enerview: the side menu always starts docked and open (it is resizable / minimizable instead). */
+    megaMenuOpen: true,
+    megaMenuDocked: true,
     kioskMode: null,
     layout: PageLayoutType.Canvas,
     returnToPrevious: this.returnToPreviousData,

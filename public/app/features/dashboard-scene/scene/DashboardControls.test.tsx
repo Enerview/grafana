@@ -645,6 +645,48 @@ describe('DashboardControls', () => {
     });
   });
 
+  describe('DashboardControlActions back button', () => {
+    beforeEach(() => {
+      jest.mocked(playlistSrv.useState).mockReturnValue({ isPlaying: false });
+      setTestFlags({ dashboardNewLayouts: true });
+    });
+
+    afterEach(() => {
+      setTestFlags({});
+      contextSrv.isEditor = true;
+    });
+
+    it('should show the back button to viewers when viewing a panel and exit the panel view on click', async () => {
+      contextSrv.isEditor = false;
+      const partialSpy = jest.spyOn(locationService, 'partial').mockImplementation(() => {});
+      const controls = buildTestSceneWithEditable({ editable: true, canEdit: false });
+      getDashboardSceneFor(controls).setState({ viewPanel: 'panel-1' });
+      renderInGrafanaContext(<controls.Component model={controls} />, undefined);
+
+      await userEvent.click(await screen.findByTestId('dashboard-back-button'));
+
+      expect(partialSpy).toHaveBeenCalledWith({ viewPanel: null });
+      partialSpy.mockRestore();
+    });
+
+    it('should not show the back button to viewers when not viewing a panel', () => {
+      contextSrv.isEditor = false;
+      const controls = buildTestSceneWithEditable({ editable: true, canEdit: false });
+      renderInGrafanaContext(<controls.Component model={controls} />, undefined);
+
+      expect(screen.queryByTestId('dashboard-back-button')).not.toBeInTheDocument();
+    });
+
+    it('should not show the back button to editors', () => {
+      contextSrv.isEditor = true;
+      const controls = buildTestSceneWithEditable({ editable: true, canEdit: true });
+      getDashboardSceneFor(controls).setState({ viewPanel: 'panel-1' });
+      renderInGrafanaContext(<controls.Component model={controls} />, undefined);
+
+      expect(screen.queryByTestId('dashboard-back-button')).not.toBeInTheDocument();
+    });
+  });
+
   describe('DashboardControlActions save button visibility', () => {
     const mockedContextSrv = jest.mocked(contextSrv);
 

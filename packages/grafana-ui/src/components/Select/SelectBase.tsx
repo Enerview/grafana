@@ -183,6 +183,19 @@ export function SelectBase<T, Rest = {}>({
   const [open, setOpen] = useState(!!isOpen);
   const [showFocusRing, setShowFocusRing] = useState(false);
 
+  /**
+   * Is Auto Width
+   * For some reason, when component has 'auto' width and maxVisibleValues
+   * it cant calculate styles and with, height correct
+   * If component has  maxVisibleValues and auto width is false the styles  are calculated as expected.
+   */
+  const isAutoWidth = useMemo(() => {
+    if (maxVisibleValues && maxVisibleValues > 0 && width === 'auto') {
+      return false;
+    }
+    return width === 'auto';
+  }, [maxVisibleValues, width]);
+
   useImperativeHandle(selectRef, () => reactSelectRef.current!, []);
 
   const menuOpen = isOpen ?? open;
@@ -461,7 +474,7 @@ export function SelectBase<T, Rest = {}>({
         showFocusRing={showFocusRing}
         styles={selectStyles}
         className={className}
-        autoWidth={width === 'auto'}
+        autoWidth={isAutoWidth}
         {...commonSelectProps}
         {...creatableProps}
         {...asyncSelectProps}

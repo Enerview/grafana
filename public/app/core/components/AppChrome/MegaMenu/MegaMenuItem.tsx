@@ -63,7 +63,16 @@ interface Props {
   childrenLoadError?: boolean;
   /** Disable the pin/hide controls (e.g. while a save is in flight) so edits can't be made and lost. */
   disabled?: boolean;
+  /** Enerview: the docked menu is minimized to icons */
+  isMinimizeDockedView?: boolean;
+  /** Enerview: expands the minimized docked menu */
+  onExpandSidebar?: () => void;
 }
+
+/**
+ * Enerview: sections without their own page. The url is kept for pinning, clicking the item toggles the section.
+ */
+const SECTIONS_WITHOUT_PAGE = new Set(['starred']);
 
 const MAX_DEPTH = 2;
 
@@ -88,6 +97,8 @@ export function MegaMenuItem({
   loadingChildren,
   childrenLoadError,
   disabled,
+  isMinimizeDockedView = false,
+  onExpandSidebar,
 }: Props) {
   const { chrome } = useGrafana();
   const state = chrome.useState();
@@ -111,7 +122,10 @@ export function MegaMenuItem({
   // whose visible children are all hidden doesn't keep an expand button that opens to nothing.
   const hasRenderableChildren = (link.children ?? []).some((child) => !child.isCreateAction);
   const showExpandButton =
-    level < MAX_DEPTH && Boolean(hasRenderableChildren || link.emptyMessage || loadingChildren || childrenLoadError);
+    level < MAX_DEPTH &&
+    Boolean(hasRenderableChildren || link.emptyMessage || loadingChildren || childrenLoadError) &&
+    !isMinimizeDockedView;
+  const isSectionWithoutPage = level === 0 && SECTIONS_WITHOUT_PAGE.has(link.id ?? '');
   const childrenVisible = showExpandButton && sectionExpanded;
   const item = useRef<HTMLLIElement | null>(null);
 
@@ -169,6 +183,16 @@ export function MegaMenuItem({
     );
   }
 
+  function onToggleSection() {
+    if (isMinimizeDockedView) {
+      onExpandSidebar?.();
+      setSectionExpanded(true);
+      return;
+    }
+
+    setSectionExpanded(!sectionExpanded);
+  }
+
   function getIconName(isExpanded: boolean) {
     return isExpanded ? 'angle-up' : 'angle-down';
   }
@@ -196,7 +220,7 @@ export function MegaMenuItem({
   return (
     <li
       ref={setItemRef}
-      className={styles.listItem}
+      className={cx(styles.listItem, { [styles.listItemHover]: isMinimizeDockedView })}
       data-nav-id={hiddenKey(link)}
       {...draggableProvided?.draggableProps}
     >
@@ -223,12 +247,17 @@ export function MegaMenuItem({
         <div className={styles.collapsibleSectionWrapper}>
           <MegaMenuItemText
             isActive={isActive}
-            onClick={() => {
-              link.onClick?.();
-              onClick?.();
-            }}
+            onClick={
+              isSectionWithoutPage
+                ? onToggleSection
+                : () => {
+                    link.onClick?.();
+                    onClick?.();
+                  }
+            }
             target={link.target}
-            url={link.url}
+            url={isSectionWithoutPage ? undefined : link.url}
+            title={isMinimizeDockedView ? link.text : undefined}
             onPin={() => onPin(link)}
             isPinned={isPinned(link.url)}
             showPin={showPin}
@@ -308,6 +337,7 @@ export function MegaMenuItem({
                   tightLabelGap={tightLabelGap}
                   collapseEmptyControls={collapseEmptyControls}
                   disabled={disabled}
+                  isMinimizeDockedView={isMinimizeDockedView}
                 />
               ))}
           {showPlaceholders ? (
@@ -352,6 +382,11 @@ const getStyles = (theme: GrafanaTheme2, visualRefreshEnabled: boolean) => ({
   listItem: css({
     flex: 1,
     maxWidth: '100%',
+  }),
+  listItemHover: css({
+    '&:hover': {
+      background: theme.colors.background.secondary,
+    },
   }),
   menuItem: css({
     display: 'flex',

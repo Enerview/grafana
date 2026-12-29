@@ -26,7 +26,7 @@ import {
   type SceneVariable,
   SceneVariableSet,
 } from '@grafana/scenes';
-import { Box, Button, ButtonGroup, useStyles2 } from '@grafana/ui';
+import { Box, Button, ButtonGroup, ToolbarButton, useStyles2 } from '@grafana/ui';
 import { TimeRangePickerContext } from '@grafana/ui/internal';
 import { useGrafana } from 'app/core/context/GrafanaContext';
 import { contextSrv } from 'app/core/services/context_srv';
@@ -350,7 +350,7 @@ function DashboardControlActions({
   dashboard: DashboardScene;
   hidePlaylistNav?: boolean;
 }) {
-  const { isEditing, editPanel, uid, meta, editable, mode, composerEditing } = dashboard.useState();
+  const { isEditing, editPanel, uid, meta, editable, mode, composerEditing, viewPanel } = dashboard.useState();
   const { isPlaying } = playlistSrv.useState();
   const { chrome } = useGrafana();
   const { kioskMode } = chrome.useState();
@@ -370,6 +370,7 @@ function DashboardControlActions({
   const isEditable = Boolean(editable);
   const isEditingLibraryPanel = Boolean(editPanel && isLibraryPanel(editPanel.state.panelRef.resolve()));
 
+  const showBackButton = !contextSrv.isEditor && Boolean(viewPanel) && !isPlaying && !editPanel;
   const showShareButton = hasUid && !isSnapshot && !isEmbedded && !isPlaying && !editPanel;
   const modesEnabled = dashboardModesEnabled();
   const showSaveButton =
@@ -386,6 +387,16 @@ function DashboardControlActions({
 
   return (
     <>
+      {showBackButton && (
+        <ToolbarButton
+          variant="canvas"
+          icon="arrow-left"
+          onClick={() => locationService.partial({ viewPanel: null })}
+          data-testid="dashboard-back-button"
+        >
+          <Trans i18nKey="dashboard.toolbar.new.back-to-dashboard">Back to dashboard</Trans>
+        </ToolbarButton>
+      )}
       {showShareButton && <ShareDashboardButton dashboard={dashboard} />}
       <DashboardEditHistoryControls dashboard={dashboard} />
       {showSaveButton && <SaveDashboard dashboard={dashboard} />}

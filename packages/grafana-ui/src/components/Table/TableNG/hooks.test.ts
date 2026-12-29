@@ -49,7 +49,7 @@ describe('useScrollbarWidth', () => {
       });
       const ref = { current: { element } as DataGridHandle };
       const { result, unmount } = renderHook(() => {
-        const width = useScrollbarWidth(ref, 300);
+        const width = useScrollbarWidth(ref, 500, 300);
         useLayoutEffect(() => {
           layoutFinished = true;
         }, []);
