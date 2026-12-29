@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -204,6 +206,56 @@ func TestExecuteBatchTimeSeriesQuery(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, resp.Responses["A"].Frames, 1)
 		assert.NoError(t, resp.Responses["A"].Error)
+	})
+
+	t.Run("custom namespace equal to the metric namespace still uses the batch API", func(t *testing.T) {
+		// Regression: queries saved by earlier versions of the query editor carry
+		// the resource's own namespace in customNamespace. Such a multi-resource
+		// query must go to metrics:getBatch, not fan out to one ARM call per resource.
+		id1 := "/subscriptions/sub-123/resourcegroups/rg/providers/microsoft.compute/virtualmachines/vm1"
+		id2 := "/subscriptions/sub-123/resourcegroups/rg/providers/microsoft.compute/virtualmachines/vm2"
+
+		var mu sync.Mutex
+		var batchCalls, armMetricCalls int
+		var batchNamespace string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case r.URL.Path == "/subscriptions/sub-123/metrics:getBatch":
+				batchCalls++
+				batchNamespace = r.URL.Query().Get("metricnamespace")
+				_, _ = w.Write(batchSuccessResponse([]string{id1, id2}, 42.0))
+			case strings.HasSuffix(r.URL.Path, "/providers/microsoft.insights/metrics"):
+				armMetricCalls++
+				w.WriteHeader(http.StatusInternalServerError)
+			default:
+				_, _ = w.Write([]byte(`{"displayName":"My Subscription"}`))
+			}
+		}))
+		defer srv.Close()
+
+		q := makeBatchQuery("A", "sub-123", "eastus", []dataquery.AzureMonitorResource{
+			{Subscription: strPtr("sub-123"), ResourceGroup: strPtr("rg"), ResourceName: strPtr("vm1"), Region: strPtr("eastus")},
+			{Subscription: strPtr("sub-123"), ResourceGroup: strPtr("rg"), ResourceName: strPtr("vm2"), Region: strPtr("eastus")},
+		})
+		var model dataquery.AzureMonitorQuery
+		require.NoError(t, json.Unmarshal(q.JSON, &model))
+		// As saved by earlier versions of the query editor, here in lower case.
+		model.AzureMonitor.CustomNamespace = strPtr("microsoft.compute/virtualmachines")
+		raw, err := json.Marshal(model)
+		require.NoError(t, err)
+		q.JSON = raw
+
+		resp, err := ds.ExecuteTimeSeriesQuery(stubBatchFlag(t, true), []backend.DataQuery{q}, makeBatchDsInfo(srv), &http.Client{}, "", false)
+		require.NoError(t, err)
+		dr := resp.Responses["A"]
+		require.NoError(t, dr.Error)
+		assert.Len(t, dr.Frames, 2)
+		assert.Equal(t, 1, batchCalls, "the query must be sent to metrics:getBatch")
+		assert.Equal(t, 0, armMetricCalls, "the query must not fan out to per-resource ARM calls")
+		assert.Equal(t, "microsoft.compute/virtualmachines", batchNamespace, "the batch request asks for the resource's namespace")
 	})
 
 	t.Run("empty batch response still assigns a response entry per refID", func(t *testing.T) {
@@ -520,6 +572,12 @@ func TestIsBatchableModel(t *testing.T) {
 	}{
 		{"standard resource-type namespace is batchable", "Microsoft.Compute/virtualMachines", nil, true},
 		{"custom namespace is not batchable", "Microsoft.Compute/virtualMachines", strPtr("myCustomNs"), false},
+		{"custom namespace without a metric namespace is not batchable", "", strPtr("myCustomNs"), false},
+		{"empty custom namespace is batchable", "Microsoft.Compute/virtualMachines", strPtr(""), true},
+		// Queries saved by earlier versions of the query editor can carry the
+		// resource's own namespace in customNamespace.
+		{"custom namespace equal to the metric namespace is batchable", "microsoft.dbforpostgresql/flexibleservers", strPtr("microsoft.dbforpostgresql/flexibleservers"), true},
+		{"custom namespace equal to the metric namespace ignores case", "Microsoft.DBforPostgreSQL/flexibleServers", strPtr("microsoft.dbforpostgresql/flexibleservers"), true},
 		{"guest OS metrics are not batchable", "azure.vm.windows.guestmetrics", nil, false},
 		{"guest OS namespace match is case-insensitive", "Azure.VM.Linux.GuestMetrics", nil, false},
 		{"WAD namespace is not batchable", "WAD", nil, false},
@@ -544,6 +602,126 @@ func TestIsBatchableModel(t *testing.T) {
 		}}
 		assert.False(t, isBatchableModel(m))
 	})
+}
+
+func TestNonBatchableReason(t *testing.T) {
+	vm := []dataquery.AzureMonitorResource{{Subscription: strPtr("sub-123"), ResourceGroup: strPtr("rg"), ResourceName: strPtr("vm1")}}
+	tests := []struct {
+		name  string
+		model dataquery.AzureMonitorQuery
+		want  string
+	}{
+		{"batchable", dataquery.AzureMonitorQuery{AzureMonitor: &dataquery.AzureMetricQuery{MetricNamespace: strPtr("Microsoft.Compute/virtualMachines"), Resources: vm}}, ""},
+		{"resource namespace in customNamespace", dataquery.AzureMonitorQuery{AzureMonitor: &dataquery.AzureMetricQuery{MetricNamespace: strPtr("Microsoft.Compute/virtualMachines"), CustomNamespace: strPtr("microsoft.compute/virtualmachines"), Resources: vm}}, ""},
+		{"no azureMonitor object", dataquery.AzureMonitorQuery{}, "no azureMonitor object"},
+		{"no resources", dataquery.AzureMonitorQuery{AzureMonitor: &dataquery.AzureMetricQuery{MetricNamespace: strPtr("Microsoft.Compute/virtualMachines")}}, "no resources (subscription-scoped or legacy query)"},
+		{"custom namespace", dataquery.AzureMonitorQuery{AzureMonitor: &dataquery.AzureMetricQuery{MetricNamespace: strPtr("Microsoft.Compute/virtualMachines"), CustomNamespace: strPtr("azure.vm.linux.guestmetrics"), Resources: vm}}, "customNamespace differs from metricNamespace"},
+		{"guest OS namespace", dataquery.AzureMonitorQuery{AzureMonitor: &dataquery.AzureMetricQuery{MetricNamespace: strPtr("azure.vm.windows.guestmetrics"), Resources: vm}}, "Guest OS or Windows Azure Diagnostics namespace"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, nonBatchableReason(tt.model))
+		})
+	}
+}
+
+func TestExecuteBatchTimeSeriesQueryLogsNonBatchableQueries(t *testing.T) {
+	resourceID := "/subscriptions/sub-123/resourcegroups/rg/providers/microsoft.compute/virtualmachines/vm1"
+	armResponse := loadTestFile(t, "azuremonitor/1-azure-monitor-response-avg.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/metrics:getBatch"):
+			_, _ = w.Write(batchSuccessResponse([]string{resourceID}, 10.0))
+		case strings.HasSuffix(r.URL.Path, "/providers/microsoft.insights/metrics"):
+			b, _ := json.Marshal(armResponse)
+			_, _ = w.Write(b)
+		default:
+			_, _ = w.Write([]byte(`{"displayName":"My Subscription"}`))
+		}
+	}))
+	defer srv.Close()
+
+	resources := []dataquery.AzureMonitorResource{
+		{Subscription: strPtr("sub-123"), ResourceGroup: strPtr("rg"), ResourceName: strPtr("vm1"), Region: strPtr("eastus")},
+	}
+	batchable := makeBatchQuery("A", "sub-123", "eastus", resources)
+	custom := makeBatchQuery("B", "sub-123", "eastus", resources)
+	var model dataquery.AzureMonitorQuery
+	require.NoError(t, json.Unmarshal(custom.JSON, &model))
+	model.AzureMonitor.CustomNamespace = strPtr("azure.vm.linux.guestmetrics")
+	raw, err := json.Marshal(model)
+	require.NoError(t, err)
+	custom.JSON = raw
+
+	logger := &debugRecorder{Logger: log.DefaultLogger}
+	ds := &AzureMonitorDatasource{Logger: logger}
+	_, err = ds.ExecuteTimeSeriesQuery(stubBatchFlag(t, true), []backend.DataQuery{batchable, custom}, makeBatchDsInfo(srv), &http.Client{}, "", false)
+	require.NoError(t, err)
+
+	var notBatched []map[string]any
+	for _, entry := range logger.debug {
+		if entry["msg"] == "metrics query can't use the Batch API; sending it to the ARM metrics endpoint" {
+			notBatched = append(notBatched, entry)
+		}
+	}
+	require.Len(t, notBatched, 1, "only the query with a custom namespace is logged")
+	assert.Equal(t, "B", notBatched[0]["refID"])
+	assert.Equal(t, "customNamespace differs from metricNamespace", notBatched[0]["reason"])
+	assert.Equal(t, "Microsoft.Compute/virtualMachines", notBatched[0]["metricNamespace"])
+	assert.Equal(t, "azure.vm.linux.guestmetrics", notBatched[0]["customNamespace"])
+}
+
+func TestExecuteTimeSeriesQueryLogsRouting(t *testing.T) {
+	resourceID := "/subscriptions/sub-123/resourcegroups/rg/providers/microsoft.compute/virtualmachines/vm1"
+	armResponse := loadTestFile(t, "azuremonitor/1-azure-monitor-response-avg.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/metrics:getBatch"):
+			_, _ = w.Write(batchSuccessResponse([]string{resourceID}, 1.0))
+		case strings.HasSuffix(r.URL.Path, "/providers/microsoft.insights/metrics"):
+			b, _ := json.Marshal(armResponse)
+			_, _ = w.Write(b)
+		default:
+			_, _ = w.Write([]byte(`{"displayName":"My Subscription"}`))
+		}
+	}))
+	defer srv.Close()
+	q := makeBatchQuery("A", "sub-123", "eastus", []dataquery.AzureMonitorResource{
+		{Subscription: strPtr("sub-123"), ResourceGroup: strPtr("rg"), ResourceName: strPtr("vm1"), Region: strPtr("eastus")},
+	})
+
+	tests := []struct {
+		name         string
+		batchEnabled bool
+		wantMsg      string
+		wantAPI      string
+	}{
+		{"batch API on", true, "routing metrics queries to the Batch data-plane API", "batch"},
+		{"batch API off", false, "routing metrics queries to the ARM control-plane API", "arm"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dsInfo := makeBatchDsInfo(srv)
+			dsInfo.Settings.BatchAPIEnabled = tt.batchEnabled
+			logger := &debugRecorder{Logger: log.DefaultLogger}
+			ds := &AzureMonitorDatasource{Logger: logger}
+			_, err := ds.ExecuteTimeSeriesQuery(stubBatchFlag(t, true), []backend.DataQuery{q}, dsInfo, &http.Client{}, srv.URL, false)
+			require.NoError(t, err)
+
+			var routing []map[string]any
+			for _, entry := range logger.debug {
+				if msg, _ := entry["msg"].(string); strings.HasPrefix(msg, "routing metrics queries") {
+					routing = append(routing, entry)
+				}
+			}
+			require.Len(t, routing, 1, "each request logs one routing line")
+			assert.Equal(t, tt.wantMsg, routing[0]["msg"])
+			assert.Equal(t, tt.wantAPI, routing[0]["api"])
+			assert.Equal(t, 1, routing[0]["numQueries"])
+		})
+	}
 }
 
 func TestApplyLegacyDimensions(t *testing.T) {
@@ -890,4 +1068,176 @@ func TestIsBatchFlagEnabled(t *testing.T) {
 
 	// No provider registered (e.g. the standalone plugin binary): defaults to off.
 	require.False(t, isBatchFlagEnabled(context.Background()))
+}
+
+func TestNeedsResourceFanOut(t *testing.T) {
+	twoResources := func(ns string, second dataquery.AzureMonitorResource) dataquery.AzureMonitorQuery {
+		return dataquery.AzureMonitorQuery{
+			Subscription: strPtr("sub-1"),
+			AzureMonitor: &dataquery.AzureMetricQuery{
+				MetricNamespace: strPtr(ns),
+				Region:          strPtr("westus2"),
+				Resources: []dataquery.AzureMonitorResource{
+					{Subscription: strPtr("sub-1"), ResourceGroup: strPtr("rg1"), ResourceName: strPtr("r1"), Region: strPtr("westus2")},
+					second,
+				},
+			},
+		}
+	}
+	sameSubRegion := dataquery.AzureMonitorResource{Subscription: strPtr("SUB-1"), ResourceGroup: strPtr("rg2"), ResourceName: strPtr("r2"), Region: strPtr("WestUS2")}
+
+	tests := []struct {
+		name  string
+		model dataquery.AzureMonitorQuery
+		want  bool
+	}{
+		{
+			name:  "compatible type, same subscription and region",
+			model: twoResources("Microsoft.Compute/virtualMachines", sameSubRegion),
+			want:  false,
+		},
+		{
+			name:  "compatible type, resource without explicit subscription or region",
+			model: twoResources("Microsoft.Compute/virtualMachines", dataquery.AzureMonitorResource{ResourceGroup: strPtr("rg2"), ResourceName: strPtr("r2")}),
+			want:  false,
+		},
+		{
+			name:  "incompatible type",
+			model: twoResources("microsoft.operationalinsights/workspaces", sameSubRegion),
+			want:  true,
+		},
+		{
+			name:  "compatible type, different subscription",
+			model: twoResources("Microsoft.Compute/virtualMachines", dataquery.AzureMonitorResource{Subscription: strPtr("sub-2"), ResourceGroup: strPtr("rg2"), ResourceName: strPtr("r2"), Region: strPtr("westus2")}),
+			want:  true,
+		},
+		{
+			name:  "compatible type, different region",
+			model: twoResources("Microsoft.Compute/virtualMachines", dataquery.AzureMonitorResource{Subscription: strPtr("sub-1"), ResourceGroup: strPtr("rg2"), ResourceName: strPtr("r2"), Region: strPtr("eastus")}),
+			want:  true,
+		},
+		{
+			name: "single resource of an incompatible type",
+			model: dataquery.AzureMonitorQuery{AzureMonitor: &dataquery.AzureMetricQuery{
+				MetricNamespace: strPtr("microsoft.operationalinsights/workspaces"),
+				Resources:       []dataquery.AzureMonitorResource{{ResourceGroup: strPtr("rg"), ResourceName: strPtr("r")}},
+			}},
+			want: false,
+		},
+		{
+			name:  "no azureMonitor object",
+			model: dataquery.AzureMonitorQuery{},
+			want:  false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, needsResourceFanOut(tt.model))
+		})
+	}
+}
+
+// TestExecuteTimeSeriesQueryLegacyFanOut covers a query saved while the batch
+// API was enabled (two Log Analytics workspaces in different resource groups)
+// and then run with batch disabled. Log Analytics workspaces are not
+// multi-resource compatible, so the legacy path must issue one resource-level
+// GET per workspace rather than a single subscription-level POST.
+func TestExecuteTimeSeriesQueryLegacyFanOut(t *testing.T) {
+	ds := &AzureMonitorDatasource{Logger: log.DefaultLogger}
+
+	var mu sync.Mutex
+	var metricRequests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.HasSuffix(r.URL.Path, "/providers/microsoft.insights/metrics") {
+			_, _ = w.Write([]byte(`{"displayName":"My Subscription"}`))
+			return
+		}
+		mu.Lock()
+		metricRequests = append(metricRequests, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		if strings.Contains(r.URL.Path, "/resourceGroups/rg-broken/") {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":"AuthorizationFailed","message":"denied"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"value":[{"name":{"value":"AvailabilityRate_Query","localizedValue":"Availability"},"unit":"Percent","timeseries":[{"data":[{"timeStamp":"2024-01-01T00:00:00Z","average":100}]}]}]}`))
+	}))
+	defer srv.Close()
+
+	dsInfo := types.DatasourceInfo{
+		Settings: types.AzureMonitorSettings{SubscriptionId: "sub-1"},
+		Routes: map[string]types.AzRoute{
+			"Azure Monitor": {URL: srv.URL},
+			"Azure Portal":  {URL: "https://portal.azure.com"},
+		},
+	}
+	makeQuery := func(refID, brokenRG string) backend.DataQuery {
+		model := dataquery.AzureMonitorQuery{
+			Subscription: strPtr("sub-1"),
+			AzureMonitor: &dataquery.AzureMetricQuery{
+				MetricNamespace: strPtr("microsoft.operationalinsights/workspaces"),
+				MetricName:      strPtr("AvailabilityRate_Query"),
+				Aggregation:     strPtr("Average"),
+				TimeGrain:       strPtr("PT5M"),
+				Region:          strPtr("westus2"),
+				Resources: []dataquery.AzureMonitorResource{
+					{Subscription: strPtr("sub-1"), ResourceGroup: strPtr("rg-a"), ResourceName: strPtr("ws-a"), Region: strPtr("westus2"), MetricNamespace: strPtr("Microsoft.OperationalInsights/workspaces")},
+					{Subscription: strPtr("sub-1"), ResourceGroup: strPtr(brokenRG), ResourceName: strPtr("ws-b"), Region: strPtr("westus2"), MetricNamespace: strPtr("microsoft.operationalinsights/workspaces")},
+				},
+			},
+		}
+		raw, err := json.Marshal(model)
+		require.NoError(t, err)
+		return backend.DataQuery{
+			RefID: refID,
+			JSON:  raw,
+			TimeRange: backend.TimeRange{
+				From: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+				To:   time.Date(2024, 1, 1, 1, 0, 0, 0, time.UTC),
+			},
+		}
+	}
+
+	t.Run("each workspace is fetched with its own resource-level GET", func(t *testing.T) {
+		metricRequests = nil
+		resp, err := ds.ExecuteTimeSeriesQuery(context.Background(), []backend.DataQuery{makeQuery("A", "rg-b")}, dsInfo, srv.Client(), srv.URL, false)
+		require.NoError(t, err)
+
+		dr := resp.Responses["A"]
+		require.NoError(t, dr.Error)
+		require.Len(t, dr.Frames, 2)
+		assert.Equal(t, "ws-a", dr.Frames[0].Fields[1].Labels["resourceName"])
+		assert.Equal(t, "ws-b", dr.Frames[1].Fields[1].Labels["resourceName"])
+		assert.ElementsMatch(t, []string{
+			"GET /subscriptions/sub-1/resourceGroups/rg-a/providers/microsoft.operationalinsights/workspaces/ws-a/providers/microsoft.insights/metrics",
+			"GET /subscriptions/sub-1/resourceGroups/rg-b/providers/microsoft.operationalinsights/workspaces/ws-b/providers/microsoft.insights/metrics",
+		}, metricRequests)
+	})
+
+	t.Run("a failing workspace keeps the other workspace's frames", func(t *testing.T) {
+		metricRequests = nil
+		resp, err := ds.ExecuteTimeSeriesQuery(context.Background(), []backend.DataQuery{makeQuery("A", "rg-broken")}, dsInfo, srv.Client(), srv.URL, false)
+		require.NoError(t, err)
+
+		dr := resp.Responses["A"]
+		require.Error(t, dr.Error)
+		require.Len(t, dr.Frames, 1)
+		assert.Equal(t, "ws-a", dr.Frames[0].Fields[1].Labels["resourceName"])
+	})
+}
+
+// TestMultiResourceCompatibleTypesMatchFrontend keeps the backend copy of the
+// multi-resource compatible types in step with the list the resource picker uses.
+func TestMultiResourceCompatibleTypesMatchFrontend(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "public", "app", "plugins", "datasource", "azuremonitor", "azureMetadata", "multiResourceCompatibleTypes.json"))
+	require.NoError(t, err)
+	var frontend []string
+	require.NoError(t, json.Unmarshal(raw, &frontend))
+
+	backendTypes := make([]string, 0, len(multiResourceCompatibleTypes))
+	for ns := range multiResourceCompatibleTypes {
+		backendTypes = append(backendTypes, ns)
+	}
+	assert.ElementsMatch(t, frontend, backendTypes, "update multiResourceCompatibleTypes in azuremonitor-datasource.go to match azureMetadata/multiResourceCompatibleTypes.json")
 }

@@ -645,6 +645,12 @@ func TestCombineBuildRequests(t *testing.T) {
 			expOK: true,
 			exp:   rebuildRequest{selectableFields: []string{"folder", "team", "title"}},
 		},
+		"keep migration read": {
+			a:     rebuildRequest{migrationRead: true},
+			b:     rebuildRequest{},
+			expOK: true,
+			exp:   rebuildRequest{migrationRead: true},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res1, ok := combineRebuildRequests(tc.a, tc.b)
@@ -762,6 +768,16 @@ func TestShouldRebuildIndex(t *testing.T) {
 		"build time before last import time": {
 			buildInfo:       IndexBuildInfo{BuildTime: now.Add(-2 * time.Hour)},
 			lastImportTime:  now,
+			expectedRebuild: true,
+		},
+		"build time equal to last import time": {
+			buildInfo:       IndexBuildInfo{BuildTime: now},
+			lastImportTime:  now,
+			expectedRebuild: true,
+		},
+		"build and import in the same second": {
+			buildInfo:       IndexBuildInfo{BuildTime: now.Truncate(time.Second)},
+			lastImportTime:  now.Truncate(time.Second).Add(500 * time.Millisecond),
 			expectedRebuild: true,
 		},
 		"build time after last import time": {
@@ -999,14 +1015,14 @@ func TestFindIndexesForRebuild(t *testing.T) {
 		{Namespace: "resource-v6", Group: "group", Resource: dashboardv1.DASHBOARD_RESOURCE}: lastImportTime,
 	}
 
-	support.findIndexesToRebuild(importTimes, nil, now, false)
+	support.findIndexesToRebuild(t.Context(), importTimes, nil, now, false)
 	require.Equal(t, 8, support.rebuildQueue.Len())
 
 	now5m := now.Add(5 * time.Minute)
 
 	// Running findIndexesToRebuild again should not add any new indexes to the rebuild queue, and all existing
 	// ones should be "combined" with new ones (this will "bump" minBuildTime)
-	support.findIndexesToRebuild(importTimes, nil, now5m, false)
+	support.findIndexesToRebuild(t.Context(), importTimes, nil, now5m, false)
 	require.Equal(t, 8, support.rebuildQueue.Len())
 
 	// Values that we expect to find in rebuild requests.
@@ -1241,6 +1257,73 @@ func checkRebuildIndex(t *testing.T, support *searchServer, req rebuildRequest, 
 	} else {
 		require.Nil(t, idxAfter, "index should not exist after rebuildIndex")
 	}
+}
+
+// migrationReadListStorage records, per index, whether each listing runs as a migration read.
+type migrationReadListStorage struct {
+	*mockStorageBackend
+
+	mu    sync.Mutex
+	marks map[NamespacedResource][]bool
+}
+
+func (m *migrationReadListStorage) ListIterator(ctx context.Context, req *resourcepb.ListRequest, callback func(ListIterator) error) (int64, error) {
+	key := req.Options.Key
+	nsr := NamespacedResource{Namespace: key.Namespace, Group: key.Group, Resource: key.Resource}
+	m.mu.Lock()
+	m.marks[nsr] = append(m.marks[nsr], MigrationReadFromContext(ctx))
+	m.mu.Unlock()
+	return m.mockStorageBackend.ListIterator(ctx, req, callback)
+}
+
+func (m *migrationReadListStorage) marksFor(key NamespacedResource) []bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.marks[key]
+}
+
+// The rebuild worker reads as a migration only for the rebuilds a migration asked for.
+func TestRebuildIndexesQueuedRebuildKeepsMigrationRead(t *testing.T) {
+	migrated := NamespacedResource{Namespace: "migrated", Group: "group", Resource: "resource"}
+	other := NamespacedResource{Namespace: "other", Group: "group", Resource: "resource"}
+	importTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	storage := &migrationReadListStorage{
+		mockStorageBackend: &mockStorageBackend{lastImportTimes: []ResourceLastImportTime{
+			{NamespacedResource: migrated, LastImportTime: importTime},
+			{NamespacedResource: other, LastImportTime: importTime},
+		}},
+		marks: map[NamespacedResource][]bool{},
+	}
+	// Both indexes are open and predate the import, so the worker rebuilds them.
+	search := &mockSearchBackend{
+		cache: map[NamespacedResource]ResourceIndex{
+			migrated: &MockResourceIndex{buildInfo: IndexBuildInfo{BuildTime: importTime.Add(-time.Hour)}},
+			other:    &MockResourceIndex{buildInfo: IndexBuildInfo{BuildTime: importTime.Add(-time.Hour)}},
+		},
+	}
+	support, err := newSearchServer(SearchOptions{
+		Backend:   search,
+		Resources: &TestDocumentBuilderSupplier{GroupsResources: map[string]string{"group": "resource"}},
+	}, storage, nil, nil, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, support.init(t.Context()))
+	defer support.stop()
+
+	rebuild := func(ctx context.Context, key NamespacedResource) {
+		t.Helper()
+		rsp, err := support.RebuildIndexes(ctx, &resourcepb.RebuildIndexesRequest{
+			Namespace: key.Namespace,
+			Keys:      []*resourcepb.ResourceKey{{Namespace: key.Namespace, Group: key.Group, Resource: key.Resource}},
+		})
+		require.NoError(t, err)
+		require.Nil(t, rsp.Error)
+		require.EqualValues(t, 1, rsp.RebuildCount)
+	}
+	rebuild(ContextWithMigrationRead(t.Context()), migrated)
+	rebuild(t.Context(), other)
+
+	require.Equal(t, []bool{true}, storage.marksFor(migrated), "the migration's rebuild reads as the migration")
+	require.Equal(t, []bool{false}, storage.marksFor(other), "another rebuild reads as before")
 }
 
 func TestRebuildIndexesForResource(t *testing.T) {
@@ -1514,7 +1597,7 @@ func TestFindIndexesToRebuildWithJitter(t *testing.T) {
 	importTimes := map[NamespacedResource]time.Time{}
 
 	// Without jitter: all indexes are stale and should be queued.
-	chsNoJitter := support.findIndexesToRebuild(importTimes, nil, now, false)
+	chsNoJitter := support.findIndexesToRebuild(t.Context(), importTimes, nil, now, false)
 	require.Equal(t, numIndexes, len(chsNoJitter))
 
 	// Create a second server with the same config to get a fresh rebuild queue.
@@ -1522,7 +1605,7 @@ func TestFindIndexesToRebuildWithJitter(t *testing.T) {
 	require.NoError(t, err)
 
 	// With jitter: some indexes get extra tolerance, so fewer should be queued.
-	chsWithJitter := support2.findIndexesToRebuild(importTimes, nil, now, true)
+	chsWithJitter := support2.findIndexesToRebuild(t.Context(), importTimes, nil, now, true)
 	require.Less(t, len(chsWithJitter), numIndexes, "jitter should cause some indexes to not be queued yet")
 	require.Greater(t, len(chsWithJitter), 0, "at least some indexes should still be queued")
 }

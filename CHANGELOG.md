@@ -1,3 +1,72 @@
+<!-- 13.2.9 START -->
+
+# 13.2.9 (2026-12-22)
+
+### Security
+
+- Security: Fix CVE-2026-110329
+- Security: Fix CVE-2026-111023
+- Security: Fix CVE-2026-119063
+- Security: Fix CVE-2026-130388
+- Security: Fix CVE-2026-130389
+- Security: Fix CVE-2026-130404
+- Security: Fix CVE-2026-142621
+
+### Bug fixes
+
+- **Azure Monitor:** Fix metrics queries skipping the Batch API after picking a metric namespace [#140864](https://github.com/grafana/grafana/pull/140864), [@bossinc](https://github.com/bossinc)
+- **Public dashboards:** Fix rendering across organizations [#140563](https://github.com/grafana/grafana/pull/140563), [@macabu](https://github.com/macabu)
+
+<!-- 13.2.9 END -->
+<!-- 13.2.8 START -->
+
+# 13.2.8 (2026-12-08)
+
+### Security
+
+- Security: Fix CVE-2026-111006
+- Security: Fix CVE-2026-88965
+
+### Bug fixes
+
+- **Dashboards:** Keep tags set on a new dashboard when saving it [#131499](https://github.com/grafana/grafana/pull/131499), [@grafana-writer[bot]](https://github.com/grafana-writer[bot])
+
+<!-- 13.2.8 END -->
+<!-- 13.2.7 START -->
+
+# 13.2.7 (2026-11-24)
+
+### Security
+
+- Security: Fix CVE-2026-107561
+- Security: Fix CVE-2026-88943
+- Security: Fix CVE-2026-88960
+
+<!-- 13.2.7 END -->
+<!-- 13.2.6 START -->
+
+# 13.2.6 (2026-11-10)
+
+### Security
+
+- Security: Fix CVE-2026-102589
+- Security: Fix CVE-2026-107509
+- Security: Fix CVE-2026-110992
+- Security: Fix CVE-2026-111024
+- Security: Fix CVE-2026-13721
+- Security: Fix CVE-2026-14242
+
+### Features and enhancements
+
+- **DateTime:** Update moment-timezone and easy-tz for 2026 time zone changes [#136950](https://github.com/grafana/grafana/pull/136950), [@joshhunt](https://github.com/joshhunt)
+- **Provisioning:** Handle repository build timeouts and branch outages [#135723](https://github.com/grafana/grafana/pull/135723), [@ferruvich](https://github.com/ferruvich)
+- **Provisioning:** allow same-host URL change on connection-backed repositories [#137091](https://github.com/grafana/grafana/pull/137091), [@MissingRoberto](https://github.com/MissingRoberto)
+
+### Bug fixes
+
+- **Unified search:** Fix empty results when all query words are under 3 chars [#137309](https://github.com/grafana/grafana/pull/137309), [@grafana-writer[bot]](https://github.com/grafana-writer[bot])
+
+<!-- 13.2.6 END -->
 <!-- 13.2.5 START -->
 
 # 13.2.5 (2026-10-27)

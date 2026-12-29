@@ -20,9 +20,15 @@ import (
 // namespace must fall back to the legacy ARM metrics endpoint; those metrics
 // are not exposed via the metrics-batch data plane.
 func isBatchableModel(model dataquery.AzureMonitorQuery) bool {
+	return nonBatchableReason(model) == ""
+}
+
+// nonBatchableReason returns why a query model can't be sent to the Metrics
+// Batch API, or "" when it can. See isBatchableModel.
+func nonBatchableReason(model dataquery.AzureMonitorQuery) string {
 	az := model.AzureMonitor
 	if az == nil {
-		return false
+		return "no azureMonitor object"
 	}
 	// The batch API requires explicit resource IDs in the request body. Queries
 	// without a Resources array — subscription-scoped queries and legacy
@@ -31,10 +37,10 @@ func isBatchableModel(model dataquery.AzureMonitorQuery) bool {
 	// which supports those shapes. Otherwise such queries would produce no
 	// batch entries and silently return no data.
 	if len(az.Resources) == 0 {
-		return false
+		return "no resources (subscription-scoped or legacy query)"
 	}
-	if az.CustomNamespace != nil && *az.CustomNamespace != "" {
-		return false
+	if isCustomNamespace(az) {
+		return "customNamespace differs from metricNamespace"
 	}
 	if az.MetricNamespace != nil {
 		ns := strings.ToLower(strings.TrimSpace(*az.MetricNamespace))
@@ -46,10 +52,29 @@ func isBatchableModel(model dataquery.AzureMonitorQuery) bool {
 		if strings.HasPrefix(ns, "azure.vm.") ||
 			strings.HasPrefix(ns, "windows azure") ||
 			strings.HasPrefix(ns, "wad") {
-			return false
+			return "Guest OS or Windows Azure Diagnostics namespace"
 		}
 	}
-	return true
+	return ""
+}
+
+// isCustomNamespace reports whether the query targets a namespace other than
+// the resource's own. Queries saved by earlier versions of the query editor can
+// carry the resource's own namespace in customNamespace, so a customNamespace
+// equal to metricNamespace stays batchable.
+func isCustomNamespace(az *dataquery.AzureMetricQuery) bool {
+	if az.CustomNamespace == nil || *az.CustomNamespace == "" {
+		return false
+	}
+	return az.MetricNamespace == nil || !strings.EqualFold(*az.CustomNamespace, *az.MetricNamespace)
+}
+
+// stringValue returns *s, or "" when s is nil.
+func stringValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // cloneQueryWithResources returns a copy of query whose JSON has Resources
@@ -134,6 +159,42 @@ func fanOutByResource(query backend.DataQuery, model dataquery.AzureMonitorQuery
 		queries = append(queries, queryCopy)
 	}
 	return queries, nil
+}
+
+// executeFannedOutQuery splits query with fanOutByResource, runs each
+// per-resource sub-query against the legacy ARM endpoint at url, and merges
+// the frames into result under query.RefID. Sub-query failures are joined and
+// attached alongside the frames of the sub-queries that succeeded.
+func (e *AzureMonitorDatasource) executeFannedOutQuery(ctx context.Context, query backend.DataQuery, model dataquery.AzureMonitorQuery, dsInfo types.DatasourceInfo, client *http.Client, url string, result *backend.QueryDataResponse) {
+	subQueries, err := fanOutByResource(query, model)
+	if err != nil {
+		result.Responses[query.RefID] = backend.ErrorResponseWithErrorSource(err)
+		return
+	}
+	e.Logger.Debug("split query by resource", "refID", query.RefID, "numSubQueries", len(subQueries))
+	var subErrs []error
+	for i, subQuery := range subQueries {
+		azureQuery, err := e.buildQuery(subQuery, dsInfo)
+		if err != nil {
+			e.Logger.Debug("buildQuery error", "refID", query.RefID, "subQuery", i, "err", err)
+			subErrs = append(subErrs, err)
+			continue
+		}
+		e.Logger.Debug("executing sub-query", "refID", query.RefID, "subQuery", i, "url", azureQuery.URL)
+		res, err := e.executeQuery(ctx, azureQuery, dsInfo, client, url)
+		if err != nil {
+			e.Logger.Debug("executeQuery error", "refID", query.RefID, "subQuery", i, "err", err)
+			subErrs = append(subErrs, err)
+			continue
+		}
+		e.Logger.Debug("sub-query result", "refID", query.RefID, "subQuery", i, "numFrames", len(res.Frames))
+		dr := result.Responses[query.RefID]
+		dr.Frames = append(dr.Frames, res.Frames...)
+		result.Responses[query.RefID] = dr
+	}
+	if len(subErrs) > 0 {
+		attachErr(result, query.RefID, errors.Join(subErrs...))
+	}
 }
 
 // buildQueriesForBatch is like buildQuery but splits multi-resource queries into
@@ -303,36 +364,13 @@ func (e *AzureMonitorDatasource) executeBatchTimeSeriesQuery(ctx context.Context
 			result.Responses[query.RefID] = backend.ErrorResponseWithErrorSource(err)
 			continue
 		}
-		if !isBatchableModel(model) {
-			subQueries, err := fanOutByResource(query, model)
-			if err != nil {
-				result.Responses[query.RefID] = backend.ErrorResponseWithErrorSource(err)
-				continue
+		if reason := nonBatchableReason(model); reason != "" {
+			args := []any{"refID", query.RefID, "reason", reason}
+			if az := model.AzureMonitor; az != nil {
+				args = append(args, "metricNamespace", stringValue(az.MetricNamespace), "customNamespace", stringValue(az.CustomNamespace))
 			}
-			e.Logger.Debug("split non-batchable query", "refID", query.RefID, "numSubQueries", len(subQueries))
-			var subErrs []error
-			for i, subQuery := range subQueries {
-				azureQuery, err := e.buildQuery(subQuery, dsInfo)
-				if err != nil {
-					e.Logger.Debug("buildQuery error", "refID", query.RefID, "subQuery", i, "err", err)
-					subErrs = append(subErrs, err)
-					continue
-				}
-				e.Logger.Debug("executing sub-query", "refID", query.RefID, "subQuery", i, "url", azureQuery.URL)
-				res, err := e.executeQuery(ctx, azureQuery, dsInfo, client, armURL)
-				if err != nil {
-					e.Logger.Debug("executeQuery error", "refID", query.RefID, "subQuery", i, "err", err)
-					subErrs = append(subErrs, err)
-					continue
-				}
-				e.Logger.Debug("sub-query result", "refID", query.RefID, "subQuery", i, "numFrames", len(res.Frames))
-				dr := result.Responses[query.RefID]
-				dr.Frames = append(dr.Frames, res.Frames...)
-				result.Responses[query.RefID] = dr
-			}
-			if len(subErrs) > 0 {
-				attachErr(result, query.RefID, errors.Join(subErrs...))
-			}
+			e.Logger.Debug("metrics query can't use the Batch API; sending it to the ARM metrics endpoint", args...)
+			e.executeFannedOutQuery(ctx, query, model, dsInfo, client, armURL, result)
 		} else {
 			batchableQueries = append(batchableQueries, parsedQuery{query: query, model: model})
 		}
@@ -358,7 +396,7 @@ func (e *AzureMonitorDatasource) executeBatchTimeSeriesQuery(ctx context.Context
 
 	// Group into batches and execute all in parallel.
 	batches := createBatches(groupQueriesForBatch(azureQueries), dataPlaneURL)
-	batchResults := executeBatchRequests(ctx, batches, batchClient)
+	batchResults := executeBatchRequests(ctx, batches, batchClient, e.Logger)
 
 	// When a batch fails with a retryable error, fall back to re-fetching that batch's
 	// resources via the ARM /batch endpoint. Build a RefID to original query map so the

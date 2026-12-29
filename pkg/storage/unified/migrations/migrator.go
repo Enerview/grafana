@@ -22,6 +22,14 @@ type MigrateOptions struct {
 	Resources   []schema.GroupResource
 	WithHistory bool // only applies to dashboards
 	Progress    func(count int, msg string)
+
+	// StatementTimeout overrides the Postgres statement_timeout for legacy reads. Zero keeps the DB setting.
+	StatementTimeout time.Duration
+}
+
+// StatementTimeoutSQL sets the Postgres statement_timeout for the current transaction only.
+func StatementTimeoutSQL(d time.Duration) string {
+	return fmt.Sprintf("SET LOCAL statement_timeout = %d", d.Milliseconds())
 }
 
 // Read from legacy and write into unified storage
@@ -310,9 +318,9 @@ func (m *unifiedMigration) rebuildIndexes(ctx context.Context, opts RebuildIndex
 				continue
 			}
 
-			if buildTime < migrationFinishTime {
-				m.log.Error("index build time is before migration finished", "resource", key, "build_time", time.Unix(buildTime, 0), "migration_finished_at", opts.MigrationFinishedAt, "namespace", opts.NamespaceInfo.Value, "orgId", opts.NamespaceInfo.OrgID)
-				return fmt.Errorf("rebuild index error: index for %s was built before migration finished (built at %s, migration finished at %s)", key, time.Unix(buildTime, 0), opts.MigrationFinishedAt)
+			if buildTime <= migrationFinishTime {
+				m.log.Error("index build time is not after migration finished", "resource", key, "build_time", time.Unix(buildTime, 0), "migration_finished_at", opts.MigrationFinishedAt, "namespace", opts.NamespaceInfo.Value, "orgId", opts.NamespaceInfo.OrgID)
+				return fmt.Errorf("rebuild index error: index for %s was not built after migration finished (built at %s, migration finished at %s)", key, time.Unix(buildTime, 0), opts.MigrationFinishedAt)
 			}
 
 			m.log.Info("verified index build time", "resource", key, "build_time", time.Unix(buildTime, 0), "migration_finished_at", opts.MigrationFinishedAt, "namespace", opts.NamespaceInfo.Value, "orgId", opts.NamespaceInfo.OrgID)
