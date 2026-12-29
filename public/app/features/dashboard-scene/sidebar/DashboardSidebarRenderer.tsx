@@ -59,6 +59,9 @@ export function DashboardSidebarRenderer({ dashboard }: Props) {
   const sidebarContext = useSidebarContext();
   const viewPanelPane = useFlagGrafanaViewPanelPane();
   const feedbackButton = useFlagFeedbackButton();
+  /** Enerview: the export dashboard and content outline sidebar buttons are hidden. */
+  const isExportEnabled = false;
+  const isContentOutlineEnabled = false;
   const dashboardNewLayoutsEnabled = isDashboardNewLayoutsEnabled();
 
   const onOpenAddPane = useCallback(async () => {
@@ -164,18 +167,20 @@ export function DashboardSidebarRenderer({ dashboard }: Props) {
           </div>
         )}
         <div className={styles.viewGroup}>
-          {hasUid && !isEmbedded && <ShareExportDashboardButton dashboard={dashboard} />}
-          <Sidebar.Button
-            icon="list-ui-alt"
-            onClick={() => {
-              DashboardInteractions.dashboardOutlineClicked();
-              sidebar.openPane(outlinePane!);
-            }}
-            title={t('dashboard.sidebar.outline.title', 'Outline')}
-            tooltip={t('dashboard.sidebar.outline.tooltip', 'Content outline')}
-            data-testid={selectors.pages.Dashboard.Sidebar.outlineButton}
-            active={openPane instanceof DashboardOutline}
-          />
+          {hasUid && !isEmbedded && isExportEnabled && <ShareExportDashboardButton dashboard={dashboard} />}
+          {isContentOutlineEnabled && (
+            <Sidebar.Button
+              icon="list-ui-alt"
+              onClick={() => {
+                DashboardInteractions.dashboardOutlineClicked();
+                sidebar.openPane(outlinePane!);
+              }}
+              title={t('dashboard.sidebar.outline.title', 'Outline')}
+              tooltip={t('dashboard.sidebar.outline.tooltip', 'Content outline')}
+              data-testid={selectors.pages.Dashboard.Sidebar.outlineButton}
+              active={openPane instanceof DashboardOutline}
+            />
+          )}
           {dashboardNewLayoutsEnabled && <FiltersOverviewButton sidebar={sidebar} openPane={openPane} />}
           {dashboard.isManaged() && Boolean(meta.canEdit) && <ManagedDashboardNavBarBadge dashboard={dashboard} />}
           {renderEnterpriseItems()}

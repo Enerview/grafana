@@ -926,7 +926,18 @@ export function useNativeScrollbarWidth(ref: RefObject<DataGridHandle | null>) {
   return width;
 }
 
-export function useScrollbarWidth(ref: RefObject<DataGridHandle | null>, height: number, reserveGutter?: boolean) {
+/**
+ * Enerview fork: measure on panel size changes instead of observing the grid element.
+ * A ResizeObserver on the grid feeds the scrollbar width back into the column widths,
+ * which can toggle the scrollbar in a loop and make the table flicker
+ * (https://github.com/grafana/grafana/issues/118380).
+ */
+export function useScrollbarWidth(
+  ref: RefObject<DataGridHandle | null>,
+  width: number,
+  height: number,
+  reserveGutter?: boolean
+) {
   const [scrollbarWidth, setScrollbarWidth] = useState(0);
 
   useLayoutEffect(() => {
@@ -935,18 +946,20 @@ export function useScrollbarWidth(ref: RefObject<DataGridHandle | null>, height:
       return;
     }
 
-    const measureScrollbarWidth = () => setScrollbarWidth(el.offsetWidth - el.clientWidth);
-    // Reserve scrollbar space before paint; debouncing this first read makes the columns jump.
-    measureScrollbarWidth();
+    const updateScrollbarDimensions = debounce(() => {
+      setScrollbarWidth(el.offsetWidth - el.clientWidth);
+    }, 150);
 
-    const updateScrollbarDimensions = debounce(measureScrollbarWidth, 150);
-    const resizeObserver = new ResizeObserver(updateScrollbarDimensions);
-    resizeObserver.observe(el);
+    setScrollbarWidth(el.offsetWidth - el.clientWidth);
+    /**
+     * Measure again once the grid has settled with the new column widths.
+     */
+    updateScrollbarDimensions();
+
     return () => {
-      resizeObserver.disconnect();
       updateScrollbarDimensions.cancel();
     };
-  }, [ref, height, reserveGutter]);
+  }, [ref, width, height, reserveGutter]);
 
   return scrollbarWidth;
 }

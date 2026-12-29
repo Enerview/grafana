@@ -8,6 +8,7 @@ import { type StoreState, type ThunkResult } from 'app/types/store';
 
 import { itemStarred } from './analytics/main';
 import { STARRED_INDEX_KINDS } from './kinds';
+import { recordStarredAt } from './starredItemsState';
 import {
   byTitle,
   canUseStars,
@@ -90,6 +91,11 @@ export const setStarred =
     // this mutation's state, and a tracked entry stays in the store until it is reset
     await dispatch(endpoint.initiate({ group, kind, id: name, name: userStarsName() }, { track: false })).unwrap();
     itemStarred({ group, kind, status: starred ? 'starred' : 'unstarred', origin });
+    /**
+     * Enerview: remember when the object was starred, the Starred section is ordered by addition time.
+     * Failing to save the time leaves the star in place.
+     */
+    await recordStarredAt(name, starred).catch((error) => console.error('Failed to save the starred time', error));
   };
 
 /**

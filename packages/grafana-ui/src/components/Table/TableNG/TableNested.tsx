@@ -234,7 +234,7 @@ export function TableNested(props: TableNGProps & { nestedFramesField: Field<Dat
   }, [nestedData, expansionOverrides, expandAllRows]);
 
   const gridRef = useRef<DataGridHandle>(null);
-  const scrollbarWidth = useScrollbarWidth(gridRef, height);
+  const scrollbarWidth = useScrollbarWidth(gridRef, width, height);
   const typographyCtx = useTypographyCtx(theme);
   const headerTypographyCtx = useHeaderTypographyCtx(theme);
   const parentRowCount = sortedRows.reduce((count, row) => count + (row.__depth === 0 ? 1 : 0), 0);

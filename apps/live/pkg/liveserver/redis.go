@@ -23,6 +23,15 @@ type RedisOptions struct {
 	Password string
 	// Prefix is the Redis key prefix, usually DefaultKeyPrefix.
 	Prefix string
+	// SentinelMasterName enables Redis Sentinel: when set, the engine discovers
+	// the master via SentinelAddresses instead of connecting to Address
+	// directly (Enerview fork: reuse an existing Sentinel HA Redis).
+	SentinelMasterName string
+	// SentinelAddresses are the "host:port" addresses of the Sentinel nodes.
+	SentinelAddresses []string
+	// SentinelUser and SentinelPassword authenticate against Sentinel.
+	SentinelUser     string
+	SentinelPassword string
 }
 
 // RedisClientOptions builds go-redis client options from opts, for clients
@@ -65,10 +74,17 @@ func RedisClientOptions(opts RedisOptions) (*redis.Options, error) {
 func SetupRedisEngine(node *centrifuge.Node, opts RedisOptions) error {
 	// Centrifuge parses redis:// and rediss:// (TLS) connection URLs in
 	// Address natively, so the address is passed through as-is.
-	redisShard, err := centrifuge.NewRedisShard(node, centrifuge.RedisShardConfig{
+	shardConfig := centrifuge.RedisShardConfig{
 		Address:  opts.Address,
 		Password: opts.Password,
-	})
+	}
+	if opts.SentinelMasterName != "" {
+		shardConfig.SentinelMasterName = opts.SentinelMasterName
+		shardConfig.SentinelAddresses = opts.SentinelAddresses
+		shardConfig.SentinelUser = opts.SentinelUser
+		shardConfig.SentinelPassword = opts.SentinelPassword
+	}
+	redisShard, err := centrifuge.NewRedisShard(node, shardConfig)
 	if err != nil {
 		return fmt.Errorf("error connecting to Live Redis: %v", err)
 	}

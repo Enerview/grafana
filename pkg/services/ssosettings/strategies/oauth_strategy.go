@@ -122,6 +122,7 @@ func loadSettingsFromSection(section *ini.Section, provider string) map[string]a
 		"signout_redirect_url":          section.Key("signout_redirect_url").Value(),
 		"org_mapping":                   section.Key("org_mapping").Value(),
 		"org_attribute_path":            section.Key("org_attribute_path").Value(),
+		"default_team":                  section.Key("default_team").Value(),
 		"login_prompt":                  section.Key("login_prompt").Value(),
 		"validate_id_token":             section.Key("validate_id_token").MustBool(false),
 		"jwk_set_url":                   section.Key("jwk_set_url").Value(),

@@ -2,12 +2,12 @@ import { css, cx } from '@emotion/css';
 import { useBooleanFlagValue } from '@openfeature/react-sdk';
 import classNames from 'clsx';
 import { Resizable } from 're-resizable';
-import { lazy, type PropsWithChildren, Suspense, useEffect } from 'react';
+import { lazy, type PropsWithChildren, Suspense, useEffect, useMemo } from 'react';
 import { useWindowSize } from 'react-use';
 
 import { type GrafanaTheme2, store } from '@grafana/data';
 import { Trans } from '@grafana/i18n';
-import { locationSearchToObject, locationService, useScopes } from '@grafana/runtime';
+import { locationSearchToObject, locationService, MegaMenuToggleEvent, useScopes } from '@grafana/runtime';
 import {
   useFlagGrafanaAssistantPageCanvas,
   useFlagGrafanaMegaMenuPeekAndDock,
@@ -16,9 +16,12 @@ import {
 } from '@grafana/runtime/internal';
 import { ErrorBoundaryAlert, floatingUtils, getDragStyles, LinkButton, useStyles2 } from '@grafana/ui';
 import { DRAWER_INSIDE_ATTRIBUTE } from '@grafana/ui/internal';
+import { appEvents } from 'app/core/app_events';
 import { SplashScreenModal } from 'app/core/components/SplashScreenModal/SplashScreenModal';
 import { useGrafana } from 'app/core/context/GrafanaContext';
 import { useMediaQueryMinWidth } from 'app/core/hooks/useMediaQueryMinWidth';
+import { useResizableSidebar } from 'app/core/hooks/useResizableSidebar';
+import { contextSrv } from 'app/core/services/context_srv';
 import { ScopesDashboards } from 'app/features/scopes/dashboards/ScopesDashboards';
 
 import { AppChromeMenu } from './AppChromeMenu';
@@ -53,6 +56,8 @@ const CommandPalette = lazy(() =>
 export interface Props extends PropsWithChildren<{}> {}
 
 export function AppChrome({ children }: Props) {
+  /** Enerview: the docked side menu is resizable and can be minimized to an icon rail. */
+  const { sidebarWidth, resizerRef, handleMouseDown, toggleSidebar, isMinimized } = useResizableSidebar();
   const { chrome } = useGrafana();
   const visualRefreshEnabled = useFlagGrafanaVisualDesignRefresh();
   const scopesMegaMenuEnabled = useFlagGrafanaScopesDashboardsMegaMenu();
@@ -76,6 +81,8 @@ export function AppChrome({ children }: Props) {
   // Floating, the sidebar sits above drawers, so an open drawer must not hide it from keyboard and screen reader users.
   const floatingSidebarAttributes = isExtensionSidebarFloating ? { [DRAWER_INSIDE_ATTRIBUTE]: '' } : {};
   const state = chrome.useState();
+  /** Enerview: only editors get the second header level (toolbar actions); viewers get a single compact header. */
+  const hasAction = useMemo(() => Boolean(state.actions) && contextSrv.isEditor, [state.actions]);
   const scopes = useScopes();
   const isSplashScreenEnabled = useBooleanFlagValue('splashScreen', false);
   const pageCanvasEnabled = useFlagGrafanaAssistantPageCanvas();
@@ -93,15 +100,17 @@ export function AppChrome({ children }: Props) {
 
   // How far the page content starts from the window's left edge: past the docked nav and the scopes dashboards,
   // matching `pageContainerMenuDocked*`. A left-docked sidebar sits there.
-  const navOffset = ['0px', MENU_WIDTH, `calc(${MENU_WIDTH} * 2)`][
+  const menuWidth = getDockedMenuWidth(sidebarWidth);
+  const navOffset = ['0px', menuWidth, `calc(${menuWidth} * 2)`][
     Number(menuDockedAndOpen) + Number(isScopesDashboardsOpen)
   ];
 
-  const headerLevels = useChromeHeaderLevels();
+  const chromeHeaderLevels = useChromeHeaderLevels();
+  const headerLevels = hasAction ? chromeHeaderLevels : 1;
   const fitsSidePanel = useMediaQueryMinWidth('md');
   const showSidePanel = Boolean(state.sidePanel && fitsSidePanel && !state.chromeless && !isScopesDashboardsOpen);
   const showCompactSidePanel = Boolean(state.sidePanel && !fitsSidePanel && !state.chromeless);
-  const styles = useStyles2(getStyles, headerLevels, getChromeHeaderLevelHeight(), visualRefreshEnabled);
+  const styles = useStyles2(getStyles, headerLevels, getChromeHeaderLevelHeight(), visualRefreshEnabled, menuWidth);
   const contentSizeStyles = useStyles2(
     getContentSizeStyles,
     extensionSidebarWidth,
@@ -198,6 +207,17 @@ export function AppChrome({ children }: Props) {
     chrome.setKioskModeFromUrl(queryParams.kiosk);
   }, [chrome, search]);
 
+  /** Enerview: plugins minimize / expand the docked side menu through MegaMenuToggleEvent. */
+  useEffect(() => {
+    const subscription = appEvents.getStream(MegaMenuToggleEvent).subscribe((event) => {
+      toggleSidebar(event.payload.isMinimized);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [toggleSidebar]);
+
   // Chromeless routes are without topNav, mega menu, search & command palette
   // We check chromeless twice here instead of having a separate path so {children}
   // doesn't get re-mounted when chromeless goes from true to false.
@@ -221,7 +241,14 @@ export function AppChrome({ children }: Props) {
             <Trans i18nKey="app-chrome.skip-content-button">Skip to main content</Trans>
           </LinkButton>
           {menuDockedAndOpen && (
-            <MegaMenu className={styles.dockedMegaMenu} onClose={() => chrome.setMegaMenuOpen(false)} />
+            <MegaMenu
+              className={styles.dockedMegaMenu}
+              resizerRef={resizerRef}
+              handleMouseDown={handleMouseDown}
+              toggleSidebar={toggleSidebar}
+              sidebarWidth={sidebarWidth}
+              isMinimized={isMinimized}
+            />
           )}
           <header className={cx(styles.topNav, menuDockedAndOpen && styles.topNavMenuDocked)}>
             <SingleTopBar
@@ -232,7 +259,7 @@ export function AppChrome({ children }: Props) {
               actions={state.actions}
               breadcrumbActions={state.breadcrumbActions}
               scopes={scopes}
-              showToolbarLevel={headerLevels === 2}
+              showToolbarLevel={headerLevels === 2 && contextSrv.isEditor}
             />
           </header>
         </>
@@ -349,7 +376,9 @@ export function AppChrome({ children }: Props) {
       </div>
       {/* A peek opens a closed docked menu over the page. The overlay stays mounted while docked, so the menu opens in it
           as it does from undocked, and its dialog does not take focus on mount. */}
-      {!state.chromeless && (megaMenuPeekAndDock || !state.megaMenuDocked) && <AppChromeMenu />}
+      {!state.chromeless && (megaMenuPeekAndDock || !state.megaMenuDocked) && (
+        <AppChromeMenu resizerRef={resizerRef} handleMouseDown={handleMouseDown} toggleSidebar={toggleSidebar} />
+      )}
       {!state.chromeless && (
         <Suspense fallback={null}>
           <CommandPalette />
@@ -384,6 +413,14 @@ function useResponsiveDockedMegaMenu(chrome: AppChromeService) {
     }
 
     const state = chrome.state.getValue();
+
+    /**
+     * Enerview: skip the mega menu sync until the route is initialized, so it does not override chromeless.
+     */
+    if (state.chromeless) {
+      return;
+    }
+
     if (isLargeScreen && !state.megaMenuDocked) {
       chrome.setMegaMenuDocked(true, false);
       chrome.setMegaMenuOpen(true);
@@ -394,7 +431,23 @@ function useResponsiveDockedMegaMenu(chrome: AppChromeService) {
   }, [isLargeScreen, chrome, dockedMenuLocalStorageState]);
 }
 
-const getStyles = (theme: GrafanaTheme2, headerLevels: number, headerHeight: number, visualRefreshEnabled: boolean) => {
+/**
+ * Enerview: width of the docked side menu, which the user resizes (see useResizableSidebar).
+ */
+function getDockedMenuWidth(sidebarWidth: number): string {
+  if (sidebarWidth) {
+    return `${sidebarWidth}px`;
+  }
+  return typeof MENU_WIDTH === 'number' ? `${MENU_WIDTH}px` : MENU_WIDTH;
+}
+
+const getStyles = (
+  theme: GrafanaTheme2,
+  headerLevels: number,
+  headerHeight: number,
+  visualRefreshEnabled: boolean,
+  menuWidth: string = getDockedMenuWidth(0)
+) => {
   // The chrome draws the right half of the card, so it is there while a lazy page is still loading.
   // The page's own card is flattened to sit inside it.
   const pageCardJoinedToNav = {
@@ -447,7 +500,7 @@ const getStyles = (theme: GrafanaTheme2, headerLevels: number, headerHeight: num
       height: '100%',
       position: 'fixed',
       top: 0,
-      width: MENU_WIDTH,
+      width: menuWidth,
       zIndex: 2,
 
       [theme.breakpoints.up('xl')]: {
@@ -462,10 +515,10 @@ const getStyles = (theme: GrafanaTheme2, headerLevels: number, headerHeight: num
     }),
     scopesDashboardsContainerDocked: css(
       {
-        left: MENU_WIDTH,
+        left: menuWidth,
       },
       visualRefreshEnabled && {
-        left: `calc(${MENU_WIDTH} + ${theme.spacing(0.5)})`,
+        left: `calc(${menuWidth} + ${theme.spacing(0.5)})`,
       }
     ),
     topNav: css({
@@ -478,7 +531,7 @@ const getStyles = (theme: GrafanaTheme2, headerLevels: number, headerHeight: num
       flexDirection: 'column',
     }),
     topNavMenuDocked: css({
-      left: MENU_WIDTH,
+      left: menuWidth,
     }),
     panes: css({
       display: 'flex',
@@ -540,10 +593,10 @@ const getStyles = (theme: GrafanaTheme2, headerLevels: number, headerHeight: num
     ),
     sidePanelContainerDocked: css(
       {
-        left: MENU_WIDTH,
+        left: menuWidth,
       },
       visualRefreshEnabled && {
-        left: `calc(${MENU_WIDTH} + ${theme.spacing(0.5)})`,
+        left: `calc(${menuWidth} + ${theme.spacing(0.5)})`,
       }
     ),
     pageContainerSidePanel: css(
@@ -558,19 +611,19 @@ const getStyles = (theme: GrafanaTheme2, headerLevels: number, headerHeight: num
     ),
     pageContainerSidePanelDocked: css(
       {
-        paddingLeft: `calc(${MENU_WIDTH} + ${SIDE_PANEL_WIDTH})`,
+        paddingLeft: `calc(${menuWidth} + ${SIDE_PANEL_WIDTH})`,
       },
       visualRefreshEnabled && {
-        paddingLeft: `calc(${MENU_WIDTH} + ${SIDE_PANEL_WIDTH} + ${theme.spacing(0.5)})`,
-        ...pageCardFrame(`calc(${MENU_WIDTH} + ${SIDE_PANEL_WIDTH} + ${theme.spacing(0.5)})`),
+        paddingLeft: `calc(${menuWidth} + ${SIDE_PANEL_WIDTH} + ${theme.spacing(0.5)})`,
+        ...pageCardFrame(`calc(${menuWidth} + ${SIDE_PANEL_WIDTH} + ${theme.spacing(0.5)})`),
         '& [data-page-card]': pageCardJoinedToNav,
       }
     ),
     pageContainerMenuDocked: css({
-      paddingLeft: MENU_WIDTH,
+      paddingLeft: menuWidth,
     }),
     pageContainerMenuDockedScopes: css({
-      paddingLeft: `calc(${MENU_WIDTH} * 2)`,
+      paddingLeft: `calc(${menuWidth} * 2)`,
     }),
     pageContainer: css({
       label: 'page-container',

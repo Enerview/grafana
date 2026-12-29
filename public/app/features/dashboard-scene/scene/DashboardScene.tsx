@@ -628,6 +628,11 @@ export class DashboardScene extends SceneObjectBase<DashboardSceneState> impleme
       dashboardWatcher.watch(this.state.uid);
     }
 
+    /**
+     * Hide Docker Menu
+     */
+    window.__enerview?.sidebar?.setMinimizedState(true);
+
     let clearKeyBindings = () => {};
     const bindKeys = () => {
       if (!config.publicDashboardAccessToken) {

@@ -8,6 +8,8 @@ import { setPluginImportUtils, setPluginLinksHook } from '@grafana/runtime';
 import { SceneGridLayout, SceneTimeRange, SceneVariableSet, VizPanel, VizPanelMenu } from '@grafana/scenes';
 import { setTestFlags } from '@grafana/test-utils/feature-flags';
 
+import { contextSrv } from 'app/core/services/context_srv';
+
 import { DashboardDataLayerSet } from '../scene/DashboardDataLayerSet';
 import { DashboardScene } from '../scene/DashboardScene';
 import { DashboardGridItem } from '../scene/layout-default/DashboardGridItem';
@@ -79,6 +81,8 @@ afterEach(() => setTestFlags({}));
 describe('DashboardSidebarRenderer', () => {
   beforeEach(() => {
     setTestFlags({ dashboardNewLayouts: true });
+    /** Enerview: the sidebar is only rendered for editors and admins. */
+    contextSrv.isEditor = true;
     // Sidebar state is persisted to localStorage — clear between tests so each test
     // starts with the default visibility/dock state.
     window.localStorage.clear();
@@ -98,7 +102,19 @@ describe('DashboardSidebarRenderer', () => {
 
     render(<DashboardSidebarSplitter dashboard={scene} />);
 
-    expect(await screen.findByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).toBeInTheDocument();
+    expect(await screen.findByTestId(selectors.components.Sidebar.showHideToggle)).toBeInTheDocument();
+  });
+
+  /** Enerview: the content outline and export dashboard buttons are hidden. */
+  it('does not render the content outline button', async () => {
+    const scene = buildTestScene();
+
+    act(() => activateFullSceneTree(scene));
+
+    render(<DashboardSidebarSplitter dashboard={scene} isEditing />);
+
+    expect(await screen.findByTestId(selectors.components.Sidebar.showHideToggle)).toBeInTheDocument();
+    expect(screen.queryByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).not.toBeInTheDocument();
   });
 
   it('does not render a cross-dashboard variables toolbar button', async () => {
@@ -107,7 +123,7 @@ describe('DashboardSidebarRenderer', () => {
     act(() => activateFullSceneTree(scene));
     render(<DashboardSidebarSplitter dashboard={scene} isEditing />);
 
-    expect(await screen.findByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).toBeInTheDocument();
+    expect(await screen.findByTestId(selectors.pages.Dashboard.Sidebar.addButton)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cross-dashboard' })).not.toBeInTheDocument();
   });
 
@@ -130,8 +146,8 @@ describe('DashboardSidebarRenderer', () => {
       await opening;
     });
     expect(screen.queryByTestId(selectors.components.Sidebar.closePane)).not.toBeInTheDocument();
-    await user.click(screen.getByTestId(selectors.pages.Dashboard.Sidebar.outlineButton));
-    expect(await screen.findByTestId(selectors.components.Sidebar.headerTitle)).toHaveTextContent('Content outline');
+    await user.click(screen.getByTestId(selectors.pages.Dashboard.Sidebar.addButton));
+    await waitFor(() => expect(sidebar.state.openPane?.getId()).toBe('add'));
   });
 
   it('opens the add pane when the Add button is clicked', async () => {
@@ -186,7 +202,7 @@ describe('DashboardSidebarRenderer', () => {
 
     render(<DashboardSidebarSplitter dashboard={scene} isEditing />);
 
-    act(() => screen.getByLabelText('Outline').click());
+    act(() => screen.getByTestId(selectors.pages.Dashboard.Sidebar.optionsButton).click());
 
     expect(await screen.findByTestId(selectors.components.Sidebar.dockToggle)).toBeInTheDocument();
 
@@ -200,16 +216,16 @@ describe('DashboardSidebarRenderer', () => {
   });
 
   describe('outline interactions tracking', () => {
-    it('should call DashboardInteractions.outlineClicked when clicking on dashboard outline', async () => {
-      const user = userEvent.setup();
+    /** Enerview: the content outline button is hidden, so it cannot be clicked. */
+    it('should not render the dashboard outline button', async () => {
       const scene = buildTestScene();
 
       act(() => activateFullSceneTree(scene));
 
       render(<DashboardSidebarSplitter dashboard={scene} isEditing />);
-      const outlineButton = screen.getByTestId(selectors.pages.Dashboard.Sidebar.outlineButton);
-      await user.click(outlineButton);
-      expect(DashboardInteractions.dashboardOutlineClicked).toHaveBeenCalled();
+      expect(await screen.findByTestId(selectors.pages.Dashboard.Sidebar.addButton)).toBeInTheDocument();
+      expect(screen.queryByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).not.toBeInTheDocument();
+      expect(DashboardInteractions.dashboardOutlineClicked).not.toHaveBeenCalled();
     });
   });
 
@@ -227,7 +243,7 @@ describe('DashboardSidebarRenderer', () => {
 
     act(() => scene.setDashboardMode('view'));
     expect(scene.state.isEditing).toBe(true);
-    expect(screen.getByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).toBeInTheDocument();
+    expect(screen.getByTestId(selectors.components.Sidebar.showHideToggle)).toBeInTheDocument();
     expect(screen.queryByTestId(selectors.pages.Dashboard.Sidebar.addButton)).not.toBeInTheDocument();
   });
 
@@ -247,7 +263,7 @@ describe('DashboardSidebarRenderer', () => {
 
       render(<DashboardSidebarSplitter dashboard={scene} />);
 
-      expect(await screen.findByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).toBeInTheDocument();
+      expect(await screen.findByTestId(selectors.components.Sidebar.showHideToggle)).toBeInTheDocument();
       expect(screen.queryByTestId(selectors.pages.Dashboard.Sidebar.viewPanelControls)).not.toBeInTheDocument();
 
       const panel = new VizPanel({ key: 'panel-2', pluginId: 'text' });
@@ -275,7 +291,7 @@ describe('DashboardSidebarRenderer', () => {
     it('hides the button for a panel whose pane would be empty', async () => {
       renderViewedPanelWithoutPaneContent({ isEmbedded: false });
 
-      expect(await screen.findByTestId(selectors.pages.Dashboard.Sidebar.outlineButton)).toBeInTheDocument();
+      expect(await screen.findByTestId(selectors.components.Sidebar.showHideToggle)).toBeInTheDocument();
       expect(screen.queryByTestId(selectors.pages.Dashboard.Sidebar.viewPanelControls)).not.toBeInTheDocument();
     });
 
@@ -315,8 +331,8 @@ describe('DashboardSidebarRenderer', () => {
 
       render(<DashboardSidebarSplitter dashboard={scene} isEditing />);
 
-      // Open the outline pane first
-      await user.click(screen.getByTestId(selectors.pages.Dashboard.Sidebar.outlineButton));
+      // Open the options pane first (the outline button is hidden in Enerview)
+      await user.click(screen.getByTestId(selectors.pages.Dashboard.Sidebar.optionsButton));
       expect(scene.state.sidebar.state.openPane).toBeDefined();
 
       // Click hide

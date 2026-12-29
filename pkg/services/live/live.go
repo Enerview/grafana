@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/centrifugal/centrifuge"
@@ -145,7 +146,21 @@ func ProvideService(cfg *setting.Cfg, routeRegister routing.RouteRegister, plugC
 	var managedStreamRunner *managedstream.Runner
 	var redisClient *redis.Client
 	if g.IsHA() && redisHealthy {
-		redisClient = redis.NewClient(redisOptions)
+		if g.Cfg.LiveHAEngineSentinelMasterName != "" {
+			// Sentinel-backed master discovery (mirrors setupRedisLiveEngine).
+			redisClient = redis.NewFailoverClient(&redis.FailoverOptions{
+				MasterName:       g.Cfg.LiveHAEngineSentinelMasterName,
+				SentinelAddrs:    splitLiveRedisAddresses(g.Cfg.LiveHAEngineSentinelAddresses),
+				SentinelUsername: g.Cfg.LiveHAEngineSentinelUser,
+				SentinelPassword: g.Cfg.LiveHAEngineSentinelPassword,
+				Password:         g.Cfg.LiveHAEnginePassword,
+			})
+		} else {
+			// Direct address: redisOptions is parsed from ha_engine_address by
+			// redisClientOptions, which handles redis:// / rediss:// URLs, TLS and
+			// credential precedence.
+			redisClient = redis.NewClient(redisOptions)
+		}
 		cmd := redisClient.Ping(context.Background())
 		if _, err := cmd.Result(); err != nil {
 			logger.Error("live engine failed to ping redis, proceeding with in-memory frame cache", "error", err)
@@ -284,10 +299,27 @@ func ProvideService(cfg *setting.Cfg, routeRegister routing.RouteRegister, plugC
 // (rediss:// enables TLS).
 func (g *GrafanaLive) redisOptions() liveserver.RedisOptions {
 	return liveserver.RedisOptions{
-		Address:  g.Cfg.LiveHAEngineAddress,
-		Password: g.Cfg.LiveHAEnginePassword,
-		Prefix:   g.keyPrefix,
+		Address:            g.Cfg.LiveHAEngineAddress,
+		Password:           g.Cfg.LiveHAEnginePassword,
+		Prefix:             g.keyPrefix,
+		SentinelMasterName: g.Cfg.LiveHAEngineSentinelMasterName,
+		SentinelAddresses:  splitLiveRedisAddresses(g.Cfg.LiveHAEngineSentinelAddresses),
+		SentinelUser:       g.Cfg.LiveHAEngineSentinelUser,
+		SentinelPassword:   g.Cfg.LiveHAEngineSentinelPassword,
 	}
+}
+
+// splitLiveRedisAddresses splits a comma-separated list of "host:port" Sentinel
+// addresses, trimming whitespace and dropping empty entries.
+func splitLiveRedisAddresses(s string) []string {
+	parts := strings.Split(s, ",")
+	addrs := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			addrs = append(addrs, p)
+		}
+	}
+	return addrs
 }
 
 // GrafanaLive manages live real-time connections to Grafana (over WebSocket at this moment).

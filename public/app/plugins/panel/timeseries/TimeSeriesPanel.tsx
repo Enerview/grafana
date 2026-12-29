@@ -53,16 +53,8 @@ export const TimeSeriesPanel = ({
   id,
   title,
 }: TimeSeriesPanelProps) => {
-  const {
-    sync,
-    eventsScope,
-    canAddAnnotations,
-    eventBus,
-    canExecuteActions,
-    getFiltersBasedOnGrouping,
-    onAddAdHocFilters,
-    openExemplar,
-  } = usePanelContext();
+  const { sync, eventsScope, eventBus, canExecuteActions, getFiltersBasedOnGrouping, onAddAdHocFilters, openExemplar } =
+    usePanelContext();
   const theme = useTheme2();
   const getVisibleExemplarLabels = useMemo(() => memoizeOne(getVisibleLabels), []);
 
@@ -121,7 +113,7 @@ export const TimeSeriesPanel = ({
     return undefined;
   }, [frames, id]);
 
-  const enableAnnotationCreation = Boolean(canAddAnnotations && canAddAnnotations());
+  const enableAnnotationCreation = true;
   const [newAnnotationRange, setNewAnnotationRange] = useState<TimeRange2 | null>(null);
   const cursorSync = sync?.() ?? DashboardCursorSync.Off;
 
