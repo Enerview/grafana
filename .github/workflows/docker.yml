@@ -33,11 +33,9 @@ jobs:
           # Use the pull_request head ref if it's a PR, otherwise default
           ref: ${{ github.event.pull_request.head.sha || github.ref }}
 
-      - name: Setup Node.js environment
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          cache: "npm"
+      # No host Node.js: `make build-docker-full` builds the frontend inside
+      # Docker (js-builder stage, node + pnpm from package.json). Grafana 13.4
+      # uses pnpm, so setup-node's npm cache failed on the missing lockfile.
 
       - name: Install tools
         run: |
